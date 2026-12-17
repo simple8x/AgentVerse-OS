@@ -195,6 +195,11 @@ impl Store {
         let c = self.conn.lock().unwrap();
         Ok(c.query_row("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE routine = ?1 AND started_at >= ?2", params![routine, since], |r| r.get::<_, f64>(0))?)
     }
+    /// A day budget cannot be enforced while a run in the period has unknown cost.
+    pub fn runs_unknown_cost_since(&self, routine: &str, since: i64) -> Result<bool> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE routine = ?1 AND started_at >= ?2 AND kind = 'budget_unknown')", params![routine, since], |r| r.get::<_, bool>(0))?)
+    }
     /// Simple chat (simplechat.rs): chats and
     /// messages.
     pub fn chat_put(&self, c: &crate::simplechat::Chat) -> Result<()> {
@@ -300,6 +305,7 @@ mod tests {
         s.put_kv("x", &serde_json::json!({ "a": 1 })).unwrap();
         s.put_kv("x", &serde_json::json!({ "a": 2 })).unwrap();
         assert_eq!(s.get_kv("x").unwrap().unwrap()["a"], 2);
+        assert!(!s.runs_unknown_cost_since("r", 0).unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
