@@ -306,7 +306,7 @@ mod tests {
         s.put_kv("x", &serde_json::json!({ "a": 2 })).unwrap();
         assert_eq!(s.get_kv("x").unwrap().unwrap()["a"], 2);
         assert!(!s.runs_unknown_cost_since("r", 0).unwrap());
-        s.conn.lock().unwrap().execute("INSERT INTO runs (id, agent, agent_name, project, trigger_kind, status, started_at, kind) VALUES ('unknown-cost', 'a', 'a', 'p', 'manual', 'budget', 10, 'budget_unknown')", []).unwrap();
+        s.conn.lock().unwrap().execute("INSERT INTO runs (id, routine, agent, agent_name, project, trigger_kind, status, started_at, kind) VALUES ('unknown-cost', 'r', 'a', 'a', 'p', 'manual', 'budget', 10, 'budget_unknown')", []).unwrap();
         assert!(s.runs_unknown_cost_since("r", 0).unwrap());
         assert!(!s.runs_unknown_cost_since("r", 11).unwrap());
         let _ = std::fs::remove_dir_all(dir);
