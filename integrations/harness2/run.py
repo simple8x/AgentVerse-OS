@@ -31,6 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--proposer-timeout", type=int, default=3600)
     p.add_argument("--effort", default="high")
     p.add_argument("--preflight-only", action="store_true")
+    p.add_argument("--confirm-disposable-workspace", action="store_true")
     return p
 
 
@@ -83,10 +84,14 @@ def _make_proposer(channel, audit_dir: Path):
             output = cwd / "output"
             output.mkdir(exist_ok=True)
             env = self.env()
+            isolated_home = cwd / ".home"
+            isolated_home.mkdir(exist_ok=True)
+            env["HOME"] = str(isolated_home)
             env["OPENCODE_PERMISSION"] = json.dumps({
                 "external_directory": {"*": "deny", str(cwd): "allow", f"{cwd}/**": "allow"},
                 "bash": "deny",
             })
+            env["XDG_CONFIG_HOME"] = str(cwd / ".occonfig")
             env["XDG_DATA_HOME"] = str(cwd / ".ocdata")
             env["XDG_STATE_HOME"] = str(cwd / ".ocstate")
             prompt = (
@@ -135,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise AdapterError("opencode CLI not found on PATH")
             print(json.dumps({"preflight": "PASS", **preflight}, ensure_ascii=False, indent=2))
             return 0
+        if not args.confirm_disposable_workspace:
+            raise AdapterError("before a live run, pass --confirm-disposable-workspace only after verifying this workspace is disposable and contains no secrets")
         if not args.proposer_model or "/" not in args.proposer_model:
             raise AdapterError("set HARNESS2_IMPROVER_MODEL to an OpenCode provider/model id")
         if not shutil.which("opencode"):
