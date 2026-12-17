@@ -98,6 +98,10 @@ class AdapterTests(unittest.TestCase):
         unsafe["rules"] = {"allow": ["Read", "Glob", "Grep"], "deny": ["Write", "Edit"]}
         with self.assertRaises(AdapterError):
             validate_read_only_agent(unsafe, "audit")
+        extra = dict(AGENT)
+        extra["rules"] = {"allow": ["Read", "Glob", "Grep", "Bash"], "deny": ["Bash", "Write", "Edit"]}
+        with self.assertRaises(AdapterError):
+            validate_read_only_agent(extra, "audit")
 
     def test_harness_overlay_rejects_scripts_and_requires_agents_md(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -125,6 +129,32 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(safe["tool"], "Read")
         self.assertNotIn("input", safe)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz123456", safe["text"])
+
+    def test_timeout_keeps_temporary_agent_for_safe_recovery(self):
+        class SlowClient(FakeClient):
+            def wait_run(self, agent_id, run_id, *, timeout, poll_interval):
+                raise TimeoutError("still running")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / "base"
+            base.mkdir()
+            (base / "AGENTS.md").write_text("Read only.", encoding="utf-8")
+            task = root / "task.md"
+            task.write_text("Inspect.", encoding="utf-8")
+            client = SlowClient()
+            adapter = AgentVerseTaskAdapter(
+                client=client, agent_id="base-agent", workspace="audit",
+                task_file=task, runs_root=root / "runs", base_harness=base,
+                timeout=1, poll_interval=0,
+            )
+            with self.assertRaises(TimeoutError):
+                adapter.execute(task.stem, None, "timeout-case")
+            self.assertEqual(client.deleted_agents, [])
+            manifest = next((root / "runs" / "rollouts").glob("*/manifest.json"))
+            state = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertTrue(state["cleanup_pending"])
+            self.assertEqual(state["status"], "running")
 
     def test_e2e_mock_run_cleans_temporary_agent_and_generated_skills(self):
         with tempfile.TemporaryDirectory() as tmp:
