@@ -808,9 +808,12 @@ async fn watch(app: Arc<App>, run_id: String) {
         // run is still going
         let background = i.get("background").and_then(|b| b.as_u64()).unwrap_or(0);
         let finished = alive && status == "idle" && background == 0 && (turns >= 1 || answered) && elapsed >= settle;
-        let model_known = i.get("model").and_then(|m| m.as_str()).map(|m| !m.trim().is_empty()).unwrap_or(false);
+        // A model name is available before the first token is reported. Do not stop a
+        // budgeted run during startup; once usage begins, missing prices/counters are
+        // unknown spend and must fail closed. At completion, the terminal check below
+        // also rejects unknown cost even if no usage was ever reported.
         let usage_started = ["input", "output", "cache_read", "cache_create"].iter().any(|k| i.pointer(&format!("/usage/{k}")).and_then(|n| n.as_f64()).unwrap_or(0.0) > 0.0);
-        if budget_enforced && !cost_known && alive && !finished && (model_known || usage_started) {
+        if budget_enforced && !cost_known && alive && !finished && usage_started {
             let _ = app.core_delete(&format!("/projects/{}/sessions/{sid}", run.project)).await;
             run.status = "budget".into(); run.kind = Some("budget_unknown".into());
             run.reason = Some("không thể xác minh chi phí theo bảng giá; đã dừng để không vượt ngân sách".into());
