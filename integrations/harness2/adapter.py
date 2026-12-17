@@ -318,7 +318,7 @@ class AgentVerseTaskAdapter:
         validate_read_only_agent(agent, self.workspace)
         if not self.task_file.is_file() or not self.task_file.read_text(encoding="utf-8").strip():
             raise AdapterError(f"task file missing or empty: {self.task_file}")
-        if self.runs_root.exists() and self.runs_root.is_symlink():
+        if self.runs_root.is_symlink():
             raise AdapterError("runs root must not be a symlink")
         _harness_overlay(self._base_harness)
         return {
@@ -365,12 +365,17 @@ class AgentVerseTaskAdapter:
                 *, timeout: int | None = None) -> Path:
         if task_id != self.task_file.stem:
             raise AdapterError(f"unknown task id: {task_id}")
-        if self.runs_root.exists() and self.runs_root.is_symlink():
+        if self.runs_root.is_symlink():
             raise AdapterError("runs root must not be a symlink")
         self.runs_root.mkdir(parents=True, exist_ok=True)
         os.chmod(self.runs_root, 0o700)
-        root = self.runs_root / "rollouts" / hashlib.sha256(run_id.encode()).hexdigest()[:24]
-        if root.exists() and root.is_symlink():
+        rollouts_root = self.runs_root / "rollouts"
+        if rollouts_root.is_symlink():
+            raise AdapterError("rollouts directory must not be a symlink")
+        rollouts_root.mkdir(parents=True, exist_ok=True)
+        os.chmod(rollouts_root, 0o700)
+        root = rollouts_root / hashlib.sha256(run_id.encode()).hexdigest()[:24]
+        if root.is_symlink():
             raise AdapterError("rollout directory must not be a symlink")
         root.mkdir(parents=True, exist_ok=True)
         os.chmod(root, 0o700)
