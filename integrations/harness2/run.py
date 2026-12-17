@@ -58,11 +58,7 @@ def _check_runtime(args) -> AgentVerseTaskAdapter:
     )
 
 
-class GlobalOpenCodeProposer:
-    """Defined below as a Harness² Proposer subclass after dependency import."""
-
-
-def _make_proposer(channel, audit_dir: Path, timeout: int):
+def _make_proposer(channel, audit_dir: Path):
     from harness2 import config
     from harness2.core.proposer import Proposer, _opencode_cost, _opencode_stdout
 
@@ -146,7 +142,6 @@ def main(argv: list[str] | None = None) -> int:
         # Import the pinned upstream engine only after all local preflight checks pass.
         from harness2.core import schedule
         from harness2.core.library import Library
-        from harness2.core.proposer import Proposer
         from harness2.core.spec import BenchPrompts, BenchSpec, ChannelSpec
         from harness2.core.tree import validate
         from harness2.substrate.codex import CODEX_SURFACE
@@ -181,11 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             proposer_deliverables="contents",
             obs_trunc=50_000,
         )
-        adapter.validate_tree = lambda tree: (
-            validate(CODEX_SURFACE, tree, allow_subagents=False),
-            AgentVerseTaskAdapter.validate_tree(adapter, tree),
-        )
-        prop = _make_proposer(channel, args.runs_root.resolve() / "audit", args.proposer_timeout)
+        prop = _make_proposer(channel, args.runs_root.resolve() / "audit")
         mode = "agg" if args.mode == "parallel" else "seq"
         library = Library(
             root=args.runs_root.resolve() / "library" / mode,
