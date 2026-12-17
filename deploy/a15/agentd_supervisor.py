@@ -28,11 +28,14 @@ def _private_bind(value: str) -> tuple[str, int]:
     # RFC1918 and Tailscale's CGNAT range are acceptable.
     if addr.version != 4:
         raise ValueError("only IPv4 private interface addresses are supported")
-    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    allowed = tuple(ipaddress.ip_network(n) for n in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "100.64.0.0/10",  # Tailscale CGNAT
+    ))
     if addr.is_unspecified or addr.is_loopback or addr.is_multicast:
         raise ValueError("listen must be a private non-loopback interface address")
-    if not (addr.is_private or addr in cgnat):
-        raise ValueError("public bind addresses are forbidden; use a private VPN/overlay address")
+    if not any(addr in network for network in allowed):
+        raise ValueError("only RFC1918 or Tailscale CGNAT bind addresses are allowed")
     if not 1 <= port <= 65535:
         raise ValueError("port must be in 1..65535")
     return str(addr), port
