@@ -66,7 +66,10 @@ def _make_proposer(channel, audit_dir: Path):
     class ProposerUsingInstalledOpenCode(Proposer):
         def env(self) -> dict[str, str]:
             # Do not forward the host's general environment to the model process.
-            keep = set(config.provider_keys(self.spec.model))
+            provider_keys = config.provider_keys(self.spec.model)
+            keep = set(provider_keys or ())
+            if self.spec.model.startswith("openrouter/"):
+                keep.add("OPENROUTER_API_KEY")
             safe = {
                 "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP",
                 "TERM", "NO_COLOR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
@@ -130,7 +133,7 @@ def _make_proposer(channel, audit_dir: Path):
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.k < 1 or args.run_timeout < 1 or args.proposer_timeout < 1:
+    if args.k < 1 or args.run_timeout < 1 or args.proposer_timeout < 1 or args.poll_interval <= 0:
         raise SystemExit("--k and timeouts must be positive")
     try:
         adapter = _check_runtime(args)
