@@ -8,9 +8,9 @@ It reuses Harness²'s task-level recursion (run_task, Propose–Probe–Compose,
 
 - Harness²'s AGENTS.md and .agents/skills/*/SKILL.md are passed as a clearly labelled **user-level prompt overlay** to an AgentVerse run.
 - Each rollout uses a temporary clone of one existing AgentVerse Claude agent.
-- The clone has empty memory, no attached skills, remember=false, reflect=false, can_mail=false and can_routine=false.
+- The clone has empty memory, no attached skills, remember=false, reflect=false and can_mail=false. The adapter creates exactly one temporary manual routine with notify=never and on_question=deny; deleting the temporary agent also deletes that routine.
 - The adapter requires the base agent to use mode=ask, allow only Read, Glob, Grep, and explicitly deny Bash, Write and Edit.
-- AgentVerse writes proposed skills to its global catalog even when agent memory is disabled. The adapter therefore deletes only skills whose source is the unique temporary agent ID, then deletes that temporary agent after the run finishes.
+- AgentVerse writes proposed skills to its global catalog even when agent memory is disabled. The adapter therefore deletes only skills whose source is the unique temporary agent ID, then deletes that temporary agent and its temporary routine after the run finishes.
 - Tool arguments are omitted from saved trajectories; likely secrets are redacted.
 - No candidate is copied into the active agent, the global skill catalog or the live workspace. The selected harness remains a reviewable candidate under the experiment directory.
 
@@ -102,7 +102,7 @@ A live E2E requires a running AgentVerse instance and the dedicated agent descri
 
 ## Recovery and cleanup
 
-If the process is interrupted while a rollout is still running, its manifest remains under runs/rollouts/ with cleanup_pending=true. Do not delete the agent while its run is active. Wait for the run to reach a terminal state, then remove the temporary agent and any skills whose source is agent:<temporary-agent-id> from the AgentVerse UI. If the run-start request timed out before returning a run ID, inspect the temporary agent's run list before deleting it; the request may have reached the service. The adapter intentionally leaves uncertain cases untouched and refuses to silently launch a duplicate rollout from an existing manifest.
+If the process is interrupted while a rollout is still running, its manifest remains under runs/rollouts/ with cleanup_pending=true. Do not delete the agent while its run is active. Wait for the run to reach a terminal state, then remove the temporary agent (which also removes its temporary routine) and any skills whose source is agent:<temporary-agent-id> from the AgentVerse UI. If the run-start request timed out before returning a run ID, inspect the temporary agent's run list before deleting it; the request may have reached the service. The adapter intentionally leaves uncertain cases untouched and refuses to silently launch a duplicate rollout from an existing manifest.
 
 ## Pinned upstream source
 
