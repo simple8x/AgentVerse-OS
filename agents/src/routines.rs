@@ -296,11 +296,19 @@ async fn last_result(app: &App, project: &str, sid: &str, last_seq: u64) -> Resu
 
 /// Cost of a session for an engine that reports none (Codex, Gemini, pi): tokens by the price catalogue. Without it a
 /// run budget never stopped such an agent.
-pub fn estimate_cost(prices: &Value, model: Option<&str>, usage: &Value) -> f64 {
-    let Some(p) = model.and_then(|m| prices.get(crate::prices::base_id(m)).or_else(|| prices.get(m))) else { return 0.0 };
+fn set_session_account(body: &mut Value, account: Option<&str>) {
+    if let Some(account) = account { body["account"] = json!(account); }
+}
+
+pub fn estimate_cost(prices: &Value, model: Option<&str>, usage: &Value) -> Option<f64> {
+    let p = model.and_then(|m| prices.get(crate::prices::base_id(m)).or_else(|| prices.get(m)))?;
     let n = |k: &str| usage.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let price = |k: &str| p.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    (n("input") * price("input") + n("output") * price("output") + n("cache_read") * price("cache_read") + n("cache_create") * price("cache_write")) / 1e6
+    let price = |k: &str| p.get(k).and_then(|x| x.as_f64());
+    let input = price("input")?;
+    let output = price("output")?;
+    let cache_read = if n("cache_read") > 0.0 { price("cache_read")? } else { price("cache_read").unwrap_or(0.0) };
+    let cache_write = if n("cache_create") > 0.0 { price("cache_write")? } else { price("cache_write").unwrap_or(0.0) };
+    Some((n("input") * input + n("output") * output + n("cache_read") * cache_read + n("cache_create") * cache_write) / 1e6)
 }
 
 // ---------- cron ----------
@@ -592,7 +600,11 @@ pub async fn launch_full(app: &Arc<App>, routine: Option<&Routine>, agent: &Agen
             _launching = Some(Launching(app.as_ref(), r.id.clone()));
         }
         if r.budget.day_usd > 0.0 {
-            let spent = app.store.runs_cost_since(&r.id, day_start(tz, at)).unwrap_or(0.0);
+            let since = day_start(tz, at);
+            if app.store.runs_unknown_cost_since(&r.id, since).unwrap_or(true) {
+                return skipped(app, routine, run, "budget_unknown", "дневной бюджет нельзя проверить: есть запуск с неизвестной стоимостью".into()).await;
+            }
+            let spent = app.store.runs_cost_since(&r.id, since).unwrap_or(0.0);
             if spent >= r.budget.day_usd { return skipped(app, routine, run, "budget", format!("дневной бюджет исчерпан: ${spent:.2} из ${:.2}", r.budget.day_usd)).await; }
         }
     }
@@ -629,7 +641,7 @@ pub async fn launch_full(app: &Arc<App>, routine: Option<&Routine>, agent: &Agen
         // context window from the price catalog (Settings → Routes): Codex gets it as model_context_window
         if let Some(c) = crate::api::settings_value(app).get("prices").and_then(|p| p.get(crate::prices::base_id(m))).and_then(|r| r.get("context")).and_then(|c| c.as_u64()) { body["context_window"] = json!(c); }
     }
-    if let Some(a) = agent.account.as_deref().filter(|a| !a.is_empty()) { body["account"] = json!(a); }
+    set_session_account(&mut body, agent.account.as_deref());
     if let Some(e) = agent.effort.as_deref().filter(|e| !e.is_empty()) { body["effort"] = json!(e); }
     if agent.provider == "claude" {
         let clean = |l: &Vec<String>| -> Vec<String> { l.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect() };
@@ -733,6 +745,8 @@ async fn watch(app: Arc<App>, run_id: String) {
     let routine = run.routine.as_deref().and_then(|id| routine_by(&app, id).ok());
     let notify_rule = routine.as_ref().map(|r| r.notify.clone()).unwrap_or_else(|| "ask_error".into());
     let run_budget = routine.as_ref().map(|r| r.budget.run_usd).unwrap_or(0.0);
+    let day_budget = routine.as_ref().map(|r| r.budget.day_usd).unwrap_or(0.0);
+    let budget_enforced = run_budget > 0.0 || day_budget > 0.0;
     let deny_questions = routine.as_ref().map(|r| r.on_question == "deny").unwrap_or(false);
     let label = format!("{} · {}", run.project, run.routine_name.clone().unwrap_or_else(|| run.agent_name.clone()));
     let prices = crate::api::settings_value(&app).get("prices").cloned().unwrap_or(json!({}));
@@ -759,8 +773,10 @@ async fn watch(app: Arc<App>, run_id: String) {
         let status = i.get("status").and_then(|s| s.as_str()).unwrap_or("").to_string();
         let alive = i.get("alive").and_then(|a| a.as_bool()).unwrap_or(false);
         // an engine that reports no cost (Codex, Gemini, pi) is priced by its tokens: a run budget must stop it too
-        let mut cost = i.pointer("/usage/cost_usd").and_then(|c| c.as_f64()).unwrap_or(0.0);
-        if cost <= 0.0 { cost = estimate_cost(&prices, i.get("model").and_then(|m| m.as_str()), i.get("usage").unwrap_or(&Value::Null)); }
+        let reported_cost = i.pointer("/usage/cost_usd").and_then(|c| c.as_f64()).filter(|c| *c > 0.0);
+        let estimated_cost = reported_cost.or_else(|| estimate_cost(&prices, i.get("model").and_then(|m| m.as_str()), i.get("usage").unwrap_or(&Value::Null)));
+        let cost_known = estimated_cost.is_some();
+        let cost = estimated_cost.unwrap_or(0.0);
         run.cost_usd = cost;
         let elapsed = now() - run.started_at;
         if alive && status == "waiting" {
@@ -785,6 +801,14 @@ async fn watch(app: Arc<App>, run_id: String) {
         // run is still going
         let background = i.get("background").and_then(|b| b.as_u64()).unwrap_or(0);
         let finished = alive && status == "idle" && background == 0 && (turns >= 1 || answered) && elapsed >= settle;
+        let model_known = i.get("model").and_then(|m| m.as_str()).map(|m| !m.trim().is_empty()).unwrap_or(false);
+        let usage_started = ["input", "output", "cache_read", "cache_create"].iter().any(|k| i.pointer(&format!("/usage/{k}")).and_then(|n| n.as_f64()).unwrap_or(0.0) > 0.0);
+        if budget_enforced && !cost_known && alive && !finished && (model_known || usage_started) {
+            let _ = app.core_delete(&format!("/projects/{}/sessions/{sid}", run.project)).await;
+            run.status = "budget".into(); run.kind = Some("budget_unknown".into());
+            run.reason = Some("không thể xác minh chi phí theo bảng giá; đã dừng để không vượt ngân sách".into());
+            break;
+        }
         // The budget and the time limit stop a run that is still going. A turn that has ended is judged by its result:
         // after a long pause of the service a run that finished well is not written down as a timeout.
         if alive && !finished && run_budget > 0.0 && cost >= run_budget {
@@ -809,6 +833,12 @@ async fn watch(app: Arc<App>, run_id: String) {
                 }
             };
             let errored = status == "error" || result.as_ref().map(|r| r.0).unwrap_or(false);
+            if budget_enforced && !cost_known && !errored {
+                if alive { let _ = app.core_delete(&format!("/projects/{}/sessions/{sid}", run.project)).await; }
+                run.status = "budget".into(); run.kind = Some("budget_unknown".into());
+                run.reason = Some("không thể xác minh chi phí theo bảng giá; không thể xác nhận ngân sách".into());
+                break;
+            }
             // A limit: the core's account pool may take the session over (§9.7 — stop, resume on a free account, the
             // request repeated). The session is not stopped under it and the run is not closed for a few looks; if
             // the session went back to work, the watching goes on to that turn's own result.
@@ -1369,9 +1399,17 @@ mod tests {
         assert_eq!(http_status("status 404, then 503"), Some(404));
         let prices = json!({ "gpt-6-luna": { "input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125 } });
         let usage = json!({ "input": 2_000_000, "output": 1_000_000, "cache_read": 10_000_000, "cache_create": 0, "cost_usd": 0.0 });
-        assert!((estimate_cost(&prices, Some("gpt-6-luna"), &usage) - 0.80).abs() < 1e-9);
-        assert_eq!(estimate_cost(&prices, Some("unknown-model"), &usage), 0.0);
-        assert_eq!(estimate_cost(&prices, None, &usage), 0.0);
+        assert!((estimate_cost(&prices, Some("gpt-6-luna"), &usage).unwrap() - 0.80).abs() < 1e-9);
+        assert_eq!(estimate_cost(&prices, Some("unknown-model"), &usage), None);
+        assert_eq!(estimate_cost(&prices, None, &usage), None);
+        assert_eq!(estimate_cost(&json!({ "gpt-6-luna": { "input": 0.10 } }), Some("gpt-6-luna"), &usage), None);
+        let mut body = json!({});
+        set_session_account(&mut body, None);
+        assert!(body.get("account").is_none(), "None inherits the project default");
+        set_session_account(&mut body, Some(""));
+        assert_eq!(body["account"], "", "empty string explicitly selects Gate");
+        set_session_account(&mut body, Some("codex-account-1"));
+        assert_eq!(body["account"], "codex-account-1");
     }
 
     fn sched(id: &str, cron: &str) -> Routine { Routine { id: id.into(), name: id.into(), agent: "ag".into(), prompt: "x".into(), enabled: true, trigger: Trigger { kind: "schedule".into(), cron: cron.into(), ..Default::default() }, ..Default::default() } }
