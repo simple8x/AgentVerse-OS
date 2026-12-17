@@ -1,0 +1,59 @@
+name: A15 standalone agentd build
+
+on:
+  push:
+    branches: [feat/a15-standalone-agentd]
+    paths:
+      - "agentd/**"
+      - "deploy/a15/**"
+      - ".github/workflows/a15-agentd-build.yml"
+  pull_request:
+    branches: [fix/hub-claude-codex-p1]
+    paths:
+      - "agentd/**"
+      - "deploy/a15/**"
+      - ".github/workflows/a15-agentd-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agentd
+      - name: Test A15 supervisor
+        run: python3 -m unittest discover -s deploy/a15 -p "test_*.py" -v
+      - name: Test agentd
+        run: cargo test --manifest-path agentd/Cargo.toml --locked
+      - name: Build agentd
+        run: cargo build --manifest-path agentd/Cargo.toml --release --locked
+      - name: Verify ELF and record checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=agentd/target/release/cloudos-agentd
+          test -x "$BIN"
+          file "$BIN"
+          readelf -h "$BIN" | grep -E 'Class:|Machine:'
+          readelf -l "$BIN" | grep 'Requesting program interpreter'
+          mkdir -p artifact
+          install -m 0755 "$BIN" artifact/cloudos-agentd
+          (cd artifact && sha256sum cloudos-agentd > SHA256SUMS)
+          printf '%s\n' "${GITHUB_SHA}" > artifact/SOURCE_COMMIT
+      - name: Upload A15 Linux x86_64 binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudos-agentd-linux-x86_64-glibc
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
