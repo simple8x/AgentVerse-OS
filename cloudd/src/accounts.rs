@@ -98,10 +98,12 @@ pub fn parse_agy_models(out: &str) -> Vec<String> {
 /// Whether an account belongs to the engine requesting it. Project defaults must not cross provider boundaries.
 fn account_matches_agent(account_provider: &str, agent: &str) -> bool {
     match agent {
-        "claude" => matches!(account_provider, "claude" | "anthropic"),
-        "codex" => matches!(account_provider, "codex" | "openai"),
-        "gemini" => matches!(account_provider, "gemini" | "google"),
-        "antigravity" => account_provider == "antigravity",
+        // An imported project Gate grant is a generic proxy account and can
+        // carry credentials for more than one supported engine.
+        "claude" => matches!(account_provider, "claude" | "anthropic" | "gate"),
+        "codex" => matches!(account_provider, "codex" | "openai" | "gate"),
+        "gemini" => matches!(account_provider, "gemini" | "google" | "gate"),
+        "antigravity" => matches!(account_provider, "antigravity" | "gate"),
         _ => false,
     }
 }
@@ -473,6 +475,9 @@ mod tests {
     fn account_provider_must_match_engine() {
         assert!(account_matches_agent("claude", "claude"));
         assert!(account_matches_agent("anthropic", "claude"));
+        assert!(account_matches_agent("gate", "claude"));
+        assert!(account_matches_agent("gate", "codex"));
+        assert!(!account_matches_agent("openai", "claude"));
         assert!(account_matches_agent("codex", "codex"));
         assert!(account_matches_agent("openai", "codex"));
         assert!(!account_matches_agent("claude", "codex"));
