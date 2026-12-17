@@ -1,9 +1,11 @@
 import json, os, random, string, time, urllib.request, urllib.error
 
 HOST = os.environ.get("EDGE_HOST")
-PROJECT = os.environ.get("PROJECT", "alpha")
+PROJECT = os.environ.get("PROJECT", "hub-e2e")
 if not HOST:
     raise SystemExit("EDGE_HOST must point at the AgentVerse OS instance under test")
+if PROJECT == "alpha":
+    raise SystemExit("Refusing to run Hub E2E against production-like project 'alpha'; set PROJECT=hub-e2e")
 MARK = "hub-" + "".join(random.choice(string.ascii_lowercase) for _ in range(8))
 created_agents, created_runs, created_sessions = [], [], []
 
