@@ -81,7 +81,8 @@ python -m integrations.harness2.run \
   --task-file ./tasks/read-only-audit.md \
   --k 1 \
   --mode sequential \
-  --run-timeout 7200
+  --run-timeout 7200 \
+  --confirm-disposable-workspace
 ~~~
 
 The adapter writes the Harness² run summary, candidate harnesses, transcripts and experience library under ./runs/. It prints the selected candidate path. **It does not promote that candidate.** Review it and run independent tests before considering any manual adoption.
@@ -98,7 +99,7 @@ A live E2E requires a running AgentVerse instance and the dedicated agent descri
 
 ## Recovery and cleanup
 
-If the process is interrupted while a rollout is still running, its manifest remains under runs/rollouts/ with cleanup_pending=true. Do not delete the agent while its run is active. Wait for the run to reach a terminal state, then remove the temporary agent and any skills whose source is agent:<temporary-agent-id> from the AgentVerse UI. The adapter refuses to silently launch a duplicate rollout from an existing manifest.
+If the process is interrupted while a rollout is still running, its manifest remains under runs/rollouts/ with cleanup_pending=true. Do not delete the agent while its run is active. Wait for the run to reach a terminal state, then remove the temporary agent and any skills whose source is agent:<temporary-agent-id> from the AgentVerse UI. If the run-start request timed out before returning a run ID, inspect the temporary agent's run list before deleting it; the request may have reached the service. The adapter intentionally leaves uncertain cases untouched and refuses to silently launch a duplicate rollout from an existing manifest.
 
 ## Pinned upstream source
 
