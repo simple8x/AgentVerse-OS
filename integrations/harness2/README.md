@@ -50,7 +50,7 @@ uv pip install -r src/integrations/harness2/requirements.txt
 cd src
 ~~~
 
-Copy this integration directory to the same location or run it from the repository checkout.
+Run the module from the cloned repository root so Python can import integrations.harness2.
 
 ## Configure environment
 
@@ -60,6 +60,7 @@ export AGENTVERSE_CORE_URL=http://127.0.0.1:7100
 export AGENTVERSE_AGENT_ID=<dedicated-claude-agent-id>
 export AGENTVERSE_WORKSPACE=<disposable-project-name>
 export HARNESS2_IMPROVER_MODEL=<opencode-provider/model>
+# If using OpenRouter, also export OPENROUTER_API_KEY.
 ~~~
 
 The HARNESS2_IMPROVER_MODEL value is an OpenCode model ID such as provider/model; it must be available in the OpenCode configuration.
