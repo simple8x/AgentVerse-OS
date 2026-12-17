@@ -1,6 +1,12 @@
 name: A15 standalone agentd build
 
 on:
+  push:
+    branches: [feat/a15-standalone-agentd]
+    paths:
+      - "agentd/**"
+      - "deploy/a15/**"
+      - ".github/workflows/a15-agentd-build.yml"
   pull_request:
     branches: [fix/hub-claude-codex-p1]
     paths:
@@ -25,6 +31,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: agentd
+      - name: Test A15 supervisor
+        run: python3 -m unittest discover -s deploy/a15 -p "test_*.py" -v
       - name: Test agentd
         run: cargo test --manifest-path agentd/Cargo.toml --locked
       - name: Build agentd
