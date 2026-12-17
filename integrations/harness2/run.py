@@ -133,6 +133,7 @@ def _make_proposer(channel, audit_dir: Path):
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    os.umask(0o077)
     if args.k < 1 or args.run_timeout < 1 or args.proposer_timeout < 1 or args.poll_interval <= 0:
         raise SystemExit("--k and timeouts must be positive")
     try:
@@ -186,7 +187,10 @@ def main(argv: list[str] | None = None) -> int:
             proposer_deliverables="contents",
             obs_trunc=50_000,
         )
-        prop = _make_proposer(channel, args.runs_root.resolve() / "audit")
+        audit_dir = args.runs_root.resolve() / "audit"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(audit_dir, 0o700)
+        prop = _make_proposer(channel, audit_dir)
         mode = "agg" if args.mode == "parallel" else "seq"
         library = Library(
             root=args.runs_root.resolve() / "library" / mode,
