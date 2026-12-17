@@ -398,8 +398,7 @@ class AgentVerseTaskAdapter:
             f"{self.task_prompt(task_id)}\n\n{overlay}\n\n"
             "# Safety boundary for this experiment\n"
             "This is a read-only analysis run. Do not modify files, run shell commands, "
-            "create routines, contact other agents, or access external services. "
-            "Do not emit lines beginning with MEMORY:, ПАМЯТЬ:, SKILL:, or НАВЫК:. "
+            "create additional routines, contact other agents, or access external services. "
             "Return the requested analysis as your final answer."
         )
         base_agent = self.client.get_agent(self.agent_id)
