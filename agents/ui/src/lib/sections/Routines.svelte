@@ -12,7 +12,7 @@
   // (task, trigger — schedule / webhook / event / manual, budget, notifications) and runs (each one a session in the
   // agent's workspace).
   import { untrack, onDestroy } from 'svelte';
-  import { ui, data, money, ago, when, runIcon, runClass, msg, MODELS_FOR, ENGINES } from '../state.svelte';
+  import { ui, data, money, ago, when, runIcon, runClass, msg, MODELS_FOR, ENGINES, accountsFor } from '../state.svelte';
   import { agents, type AgentDef, type Routine, type Run, type Skill } from '../api';
   import { toast } from '../toast.svelte';
   import { notify } from '../notify.svelte';
@@ -24,7 +24,7 @@
   // Codex: the union of the GPT-6/5.6 line levels from model/list (Luna has no ultra — agentd does not send a foreign level and leaves a note); Claude — as in
   // the composer
   const EFFORTS: Record<string, string[]> = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'], codex: ['', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], gemini: [''], pi: [''] };
-  const blankAgent = (): Partial<AgentDef> => ({ name: '', brief: '', provider: 'claude', model: '', account: '', workspace: data.running[0]?.name ?? '', mode: 'ask', effort: '', rules: { allow: [], deny: [] }, memory: '', remember: true, place: '', can_mail: false, can_routine: true, memory_budget: 6000, reflect: false, skills: [] });
+  const blankAgent = (): Partial<AgentDef> => ({ name: '', brief: '', provider: 'claude', model: '', account: undefined, workspace: data.running[0]?.name ?? '', mode: 'ask', effort: '', rules: { allow: [], deny: [] }, memory: '', remember: true, place: '', can_mail: false, can_routine: true, memory_budget: 6000, reflect: false, skills: [] });
   const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);
   const blankRoutine = (): Partial<Routine> => ({ name: '', agent: data.agentsList[0]?.id ?? '', prompt: '', trigger: { kind: 'schedule', cron: '0 9 * * 1-5', event: '', contains: '' }, budget: { run_usd: 1, day_usd: 5 }, notify: 'ask_error', enabled: true, mode: '', retries: true, overlap: 'skip', on_question: 'wait' });
   const blankSkill = (): Partial<Skill> => ({ name: '', description: '', body: '' });
@@ -179,7 +179,6 @@
     if (m === '0' && h.startsWith('*/') && dom === '*' && mon === '*' && dow === '*') return t('rt.cronEveryH', { n: h.slice(2) });
     return expr;
   }
-  const accountsFor = (provider?: string) => data.accounts.filter(a => (provider === 'codex' ? ['codex', 'openai'].includes(a.provider) : ['claude', 'anthropic'].includes(a.provider)));
   const agentName = (id?: string) => data.agentsList.find(a => a.id === id)?.name ?? '—';
   const dur = (r: Run) => `${Math.max(0, Math.round(((r.ended_at ?? Date.now() / 1000) - r.started_at) / 60))} ${t('rt.min')}`;
   const history = $derived(rForm.id ? data.runs.filter(r => r.routine === rForm.id) : []);
@@ -231,9 +230,9 @@
             {@render draftNotice()}
             <fieldset class="frm" disabled={busy || running}>
               <span>{t('rt.name')}</span><input class="sm" aria-label={t('rt.name')} bind:value={aForm.name} placeholder={t('rt.phName')} />
-              <span>{t('rt.provider')}</span><span class="radios">{#each ENGINES as e (e.id)}<label><input type="radio" name="prov" value={e.id} bind:group={aForm.provider} /> {e.title}</label>{/each}</span>
+              <span>{t('rt.provider')}</span><span class="radios">{#each ENGINES.filter(e => e.id === 'claude' || e.id === 'codex') as e (e.id)}<label><input type="radio" name="prov" value={e.id} bind:group={aForm.provider} /> {e.title}</label>{/each}</span>
               <span>{t('rt.model')}</span><select class="sm" aria-label={t('rt.model')} bind:value={aForm.model}><option value="">{t('rt.modelDefault')}</option>{#each MODELS_FOR[aForm.provider ?? 'claude'] ?? [] as m (m)}<option value={m}>{m}</option>{/each}</select>
-              <span>{t('rt.account')}</span><select class="sm" aria-label={t('rt.account')} bind:value={aForm.account}><option value="">{t('rt.accountGate')}</option>{#each accountsFor(aForm.provider) as acc (acc.id)}<option value={acc.id}>{acc.label}</option>{/each}</select>
+              <span>{t('rt.account')}</span><select class="sm" aria-label={t('rt.account')} bind:value={aForm.account}><option value={undefined}>{t('rt.accountInherit')}</option><option value="">{t('rt.accountGate')}</option>{#each accountsFor(aForm.provider) as acc (acc.id)}<option value={acc.id}>{acc.label}</option>{/each}</select>
               <span>{t('rt.workspace')}</span><select class="sm" aria-label={t('rt.workspace')} bind:value={aForm.workspace}>{#each data.projects as p (p.name)}<option value={p.name}>{p.name}{p.status !== 'running' ? ` (${p.status})` : ''}</option>{/each}</select>
               <span>{t('rt.mode')}</span><span class="radios"><label title={t('rt.modeAskHint')}><input type="radio" name="mode" value="ask" bind:group={aForm.mode} /> {t('rt.modeAsk')}</label><label title={t('rt.modeAutoHint')}><input type="radio" name="mode" value="auto" bind:group={aForm.mode} /> {t('rt.modeAuto')}</label><label title={t('rt.modeBypassHint')}><input type="radio" name="mode" value="bypass" bind:group={aForm.mode} /> {t('rt.modeBypass')}</label></span>
               <span>{t('rt.effort')}</span><select class="sm" aria-label={t('rt.effort')} bind:value={aForm.effort}>{#each EFFORTS[aForm.provider ?? 'claude'] ?? [''] as e (e)}<option value={e}>{e || 'auto'}</option>{/each}</select>
