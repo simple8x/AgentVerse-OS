@@ -302,13 +302,20 @@ fn set_session_account(body: &mut Value, account: Option<&str>) {
 
 pub fn estimate_cost(prices: &Value, model: Option<&str>, usage: &Value) -> Option<f64> {
     let p = model.and_then(|m| prices.get(crate::prices::base_id(m)).or_else(|| prices.get(m)))?;
-    let n = |k: &str| usage.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let price = |k: &str| p.get(k).and_then(|x| x.as_f64());
+    // Input and output usage are required evidence. Missing counters must not be
+    // silently interpreted as zero, otherwise an incomplete report can understate
+    // spend and incorrectly pass a configured budget.
+    let n = |k: &str| usage.get(k).and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n >= 0.0);
+    let input_tokens = n("input")?;
+    let output_tokens = n("output")?;
+    let cache_read_tokens = n("cache_read").unwrap_or(0.0);
+    let cache_write_tokens = n("cache_create").unwrap_or(0.0);
+    let price = |k: &str| p.get(k).and_then(|x| x.as_f64()).filter(|n| n.is_finite() && *n >= 0.0);
     let input = price("input")?;
     let output = price("output")?;
-    let cache_read = if n("cache_read") > 0.0 { price("cache_read")? } else { price("cache_read").unwrap_or(0.0) };
-    let cache_write = if n("cache_create") > 0.0 { price("cache_write")? } else { price("cache_write").unwrap_or(0.0) };
-    Some((n("input") * input + n("output") * output + n("cache_read") * cache_read + n("cache_create") * cache_write) / 1e6)
+    let cache_read = if cache_read_tokens > 0.0 { price("cache_read")? } else { price("cache_read").unwrap_or(0.0) };
+    let cache_write = if cache_write_tokens > 0.0 { price("cache_write")? } else { price("cache_write").unwrap_or(0.0) };
+    Some((input_tokens * input + output_tokens * output + cache_read_tokens * cache_read + cache_write_tokens * cache_write) / 1e6)
 }
 
 // ---------- cron ----------
@@ -1403,6 +1410,14 @@ mod tests {
         assert_eq!(estimate_cost(&prices, Some("unknown-model"), &usage), None);
         assert_eq!(estimate_cost(&prices, None, &usage), None);
         assert_eq!(estimate_cost(&json!({ "gpt-6-luna": { "input": 0.10 } }), Some("gpt-6-luna"), &usage), None);
+        assert_eq!(estimate_cost(&prices, Some("gpt-6-luna"), &json!({"input": 1000})), None,
+            "missing output usage is unknown, not zero");
+        assert_eq!(estimate_cost(&prices, Some("gpt-6-luna"), &json!({"output": 1000})), None,
+            "missing input usage is unknown, not zero");
+        assert_eq!(estimate_cost(&prices, Some("gpt-6-luna"), &json!({"input": -1, "output": 1000})), None,
+            "negative token usage is invalid");
+        assert_eq!(estimate_cost(&prices, Some("gpt-6-luna"), &json!({"input": 0, "output": 0})), Some(0.0),
+            "explicit zero usage is a known zero estimate");
         let mut body = json!({});
         set_session_account(&mut body, None);
         assert!(body.get("account").is_none(), "None inherits the project default");
