@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import os
 import json
 import re
 import time
@@ -240,10 +241,17 @@ def _safe_event(event: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _write_private(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
 def _atomic_json(path: Path, value: dict[str, Any]) -> None:
     temp = path.with_suffix(path.suffix + ".tmp")
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.chmod(temp, 0o600)
     temp.replace(path)
+    os.chmod(path, 0o600)
 
 
 def _harness_overlay(root: Path) -> str:
@@ -296,7 +304,7 @@ class AgentVerseTaskAdapter:
         self.agent_id = agent_id
         self.workspace = workspace
         self.task_file = Path(task_file).resolve()
-        self.runs_root = Path(runs_root).resolve()
+        self.runs_root = Path(runs_root).expanduser().absolute()
         self._base_harness = Path(base_harness).resolve()
         self.timeout = timeout
         self.poll_interval = poll_interval
@@ -310,6 +318,8 @@ class AgentVerseTaskAdapter:
         validate_read_only_agent(agent, self.workspace)
         if not self.task_file.is_file() or not self.task_file.read_text(encoding="utf-8").strip():
             raise AdapterError(f"task file missing or empty: {self.task_file}")
+        if self.runs_root.exists() and self.runs_root.is_symlink():
+            raise AdapterError("runs root must not be a symlink")
         _harness_overlay(self._base_harness)
         return {
             "agent_id": self.agent_id,
@@ -355,8 +365,15 @@ class AgentVerseTaskAdapter:
                 *, timeout: int | None = None) -> Path:
         if task_id != self.task_file.stem:
             raise AdapterError(f"unknown task id: {task_id}")
+        if self.runs_root.exists() and self.runs_root.is_symlink():
+            raise AdapterError("runs root must not be a symlink")
+        self.runs_root.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.runs_root, 0o700)
         root = self.runs_root / "rollouts" / hashlib.sha256(run_id.encode()).hexdigest()[:24]
+        if root.exists() and root.is_symlink():
+            raise AdapterError("rollout directory must not be a symlink")
         root.mkdir(parents=True, exist_ok=True)
+        os.chmod(root, 0o700)
         manifest_path = root / "manifest.json"
         if manifest_path.exists():
             old = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -415,12 +432,13 @@ class AgentVerseTaskAdapter:
                 raise AdapterError("completed AgentVerse run has no session id")
             events = self.client.get_events(str(manifest["project"]), session)
             safe_events = [_safe_event(event) for event in events]
-            (root / "events.json").write_text(
-                json.dumps(safe_events, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            _write_private(
+                root / "events.json",
+                json.dumps(safe_events, ensure_ascii=False, indent=2) + "\n",
             )
             answer = _answer_from_events(safe_events)
             if answer:
-                (root / "answer.md").write_text(answer + "\n", encoding="utf-8")
+                _write_private(root / "answer.md", answer + "\n")
             manifest["delivered"] = bool(answer) and manifest["status"] == "done"
             _atomic_json(manifest_path, manifest)
         except TimeoutError:
@@ -430,10 +448,6 @@ class AgentVerseTaskAdapter:
             raise
         finally:
             if terminal:
-                self._cleanup_temporary_agent(temp_id)
-                manifest["cleanup_pending"] = False
-                _atomic_json(manifest_path, manifest)
-            elif manifest.get("status") == "created":
                 self._cleanup_temporary_agent(temp_id)
                 manifest["cleanup_pending"] = False
                 _atomic_json(manifest_path, manifest)
