@@ -181,8 +181,8 @@ def validate_read_only_agent(agent: dict[str, Any], expected_workspace: str) -> 
     rules = agent.get("rules") if isinstance(agent.get("rules"), dict) else {}
     allow = set(rules.get("allow") or [])
     deny = set(rules.get("deny") or [])
-    if not READ_ONLY_TOOLS.issubset(allow):
-        raise AdapterError("agent rules.allow must include Read, Glob and Grep")
+    if allow != READ_ONLY_TOOLS:
+        raise AdapterError("agent rules.allow must be exactly Read, Glob and Grep (no additional tools)")
     if not REQUIRED_DENY.issubset(deny):
         raise AdapterError("agent rules.deny must explicitly include Bash, Write and Edit")
 
