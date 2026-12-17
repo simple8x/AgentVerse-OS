@@ -21,7 +21,7 @@ It reuses Harness²'s task-level recursion (run_task, Propose–Probe–Compose,
 - AgentVerse-OS with the Agents service and core API listening on loopback (defaults: 127.0.0.1:7300 and 127.0.0.1:7100). The APIs have no independent user authentication; **do not bind them to a public interface**.
 - Python 3.12 or 3.13. Harness² currently declares >=3.12,<3.14.
 - uv.
-- A working OpenCode CLI and a configured model provider. The proposer is run through the installed opencode command with external-directory access denied outside its temporary context and shell access denied. Run this only as an unprivileged user in a disposable environment.
+- A working OpenCode CLI and a provider API key exported in the environment. For example, OpenRouter uses OPENROUTER_API_KEY; Anthropic uses ANTHROPIC_API_KEY. The proposer runs with an isolated HOME and XDG config/data/state directories, external-directory access denied outside its temporary context, and shell access denied. It does not load the user's global OpenCode MCP/config files. Run this only as an unprivileged user in a disposable environment.
 - A dedicated AgentVerse workspace containing a non-sensitive checkout. Do not point the pilot at production workspaces, secrets, deployment credentials or a live customer repository.
 
 ## Configure the AgentVerse agent
@@ -43,9 +43,11 @@ Do not install this into the cloudd or cloudos-agents runtime environment. Use a
 ~~~bash
 mkdir -p /data/agentverse-harness2
 cd /data/agentverse-harness2
-uv venv --python 3.12
+git clone --depth 1 --branch feat/harness2-agentverse-pilot https://github.com/simple8x/AgentVerse-OS.git src
+uv venv --python 3.12 .venv
 . .venv/bin/activate
-uv pip install -r /path/to/AgentVerse-OS/integrations/harness2/requirements.txt
+uv pip install -r src/integrations/harness2/requirements.txt
+cd src
 ~~~
 
 Copy this integration directory to the same location or run it from the repository checkout.
