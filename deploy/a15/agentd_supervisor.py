@@ -57,32 +57,36 @@ def _token(path: Path) -> None:
         raise RuntimeError("token file is missing or empty")
 
 
-def _alive(pid: int) -> bool:
+def _proc_identity(pid: int) -> tuple[str, int] | None:
+    """Return process state and kernel start ticks to detect PID reuse."""
     try:
-        os.kill(pid, 0)
-        # Treat a zombie as stopped; kill(pid, 0) alone reports it as present.
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
-        return stat.rsplit(")", 1)[-1].strip().split()[0] != "Z"
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except (OSError, IndexError):
-        return False
-
-
-def _read_pid(path: Path, binary: Path) -> int | None:
-    try:
-        pid = int(path.read_text(encoding="ascii").strip())
-        if pid <= 1 or not _alive(pid):
-            return None
-        # A stale PID file must never make stop() signal an unrelated process.
-        argv0 = Path(f"/proc/{pid}/cmdline").read_bytes().split(bytes([0]), 1)[0].decode()
-        return pid if Path(argv0).resolve() == binary else None
-    except (OSError, ValueError):
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        # comm is parenthesized and may contain spaces or parentheses.
+        fields = raw[raw.rfind(")") + 1:].strip().split()
+        return fields[0], int(fields[19])  # state (3), starttime (22)
+    except (OSError, ValueError, IndexError):
         return None
 
 
+def _alive(pid: int) -> bool:
+    identity = _proc_identity(pid)
+    return identity is not None and identity[0] != "Z"
+
+
+def _read_pid(path: Path, binary: Path) -> tuple[int, int] | None:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        pid = int(record["pid"])
+        start_ticks = int(record["start_ticks"])
+        if pid <= 1:
+            return None
+        identity = _proc_identity(pid)
+        if identity is None or identity[0] == "Z" or identity[1] != start_ticks:
+            return None
+        executable = Path(f"/proc/{pid}/exe").resolve(strict=True)
+        return (pid, start_ticks) if executable == binary else None
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("start", "status", "stop"))
@@ -97,26 +101,35 @@ def main() -> int:
         raise SystemExit("binary must be an executable regular file")
     token_path, pid_path, log_path = _paths(args.state_dir.resolve())
 
-    pid = _read_pid(pid_path, binary)
+    identity = _read_pid(pid_path, binary)
     if args.action == "status":
-        print(json.dumps({"running": pid is not None, "pid": pid, "listen": f"{host}:{port}"}))
-        return 0 if pid is not None else 1
+        print(json.dumps({"running": identity is not None,
+                          "pid": identity[0] if identity else None,
+                          "listen": f"{host}:{port}"}))
+        return 0 if identity is not None else 1
     if args.action == "stop":
-        if pid is None:
+        if identity is None:
             pid_path.unlink(missing_ok=True)
             print("STOPPED")
             return 0
-        os.kill(pid, signal.SIGTERM)
+        pid, start_ticks = identity
+        current = _proc_identity(pid)
+        if current is not None and current[0] != "Z" and current[1] == start_ticks:
+            os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and _alive(pid):
+        while time.monotonic() < deadline:
+            current = _proc_identity(pid)
+            if current is None or current[0] == "Z" or current[1] != start_ticks:
+                break
             time.sleep(0.1)
-        if _alive(pid):
+        current = _proc_identity(pid)
+        if current is not None and current[0] != "Z" and current[1] == start_ticks:
             os.kill(pid, signal.SIGKILL)
         pid_path.unlink(missing_ok=True)
         print("STOPPED")
         return 0
-    if pid is not None:
-        raise SystemExit(f"already running: pid {pid}")
+    if identity is not None:
+        raise SystemExit(f"already running: pid {identity[0]}")
 
     _token(token_path)
     with log_path.open("ab", buffering=0) as log:
@@ -128,10 +141,20 @@ def main() -> int:
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                  "HOME": str(args.state_dir.resolve()), "RUST_LOG": "info"},
         )
-    pid_path.write_text(str(proc.pid) + "\n", encoding="ascii")
-    os.chmod(pid_path, 0o600)
-    time.sleep(0.5)
-    if not _alive(proc.pid):
+    start_identity = _proc_identity(proc.pid)
+    deadline = time.monotonic() + 0.5
+    while start_identity is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+        start_identity = _proc_identity(proc.pid)
+    if start_identity is None or start_identity[0] == "Z":
+        raise SystemExit(f"agentd exited during startup; inspect {log_path}")
+    temporary_pid = pid_path.with_suffix(".pid.tmp")
+    temporary_pid.write_text(json.dumps({"pid": proc.pid, "start_ticks": start_identity[1]}) + "\n",
+                             encoding="utf-8")
+    os.chmod(temporary_pid, 0o600)
+    os.replace(temporary_pid, pid_path)
+    time.sleep(0.1)
+    if not _alive(proc.pid) or _proc_identity(proc.pid) != start_identity:
         pid_path.unlink(missing_ok=True)
         raise SystemExit(f"agentd exited during startup; inspect {log_path}")
     print(json.dumps({"started": True, "pid": proc.pid, "listen": f"{host}:{port}",
