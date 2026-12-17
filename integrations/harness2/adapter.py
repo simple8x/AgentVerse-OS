@@ -303,7 +303,8 @@ class AgentVerseTaskAdapter:
 
     def __init__(self, *, client: AgentVerseClient, agent_id: str, workspace: str,
                  task_file: Path, runs_root: Path, base_harness: Path, timeout: int = 7200,
-                 poll_interval: float = 3.0, surface: Any = None, tree_validator=None):
+                 poll_interval: float = 3.0, max_run_usd: float | None = None,
+                 surface: Any = None, tree_validator=None):
         self.client = client
         self.agent_id = agent_id
         self.workspace = workspace
@@ -312,6 +313,7 @@ class AgentVerseTaskAdapter:
         self._base_harness = Path(base_harness).resolve()
         self.timeout = timeout
         self.poll_interval = poll_interval
+        self.max_run_usd = max_run_usd
         self._surface = surface
         self._tree_validator = tree_validator
         self.substrate = _AgentVerseSurface(surface)
@@ -333,6 +335,7 @@ class AgentVerseTaskAdapter:
             "task_file": str(self.task_file),
             "runs_root": str(self.runs_root),
             "mode": "read-only pilot; candidate harness is prompt-injected",
+            "agentverse_per_run_budget_usd": self.max_run_usd,
         }
 
     def tasks(self, split: str = "all") -> list[str]:
@@ -369,6 +372,8 @@ class AgentVerseTaskAdapter:
                 *, timeout: int | None = None) -> Path:
         if task_id != self.task_file.stem:
             raise AdapterError(f"unknown task id: {task_id}")
+        if self.max_run_usd is None or self.max_run_usd <= 0:
+            raise AdapterError("live runs require a positive per-run AgentVerse budget (max_run_usd)")
         if self.runs_root.is_symlink():
             raise AdapterError("runs root must not be a symlink")
         self.runs_root.mkdir(parents=True, exist_ok=True)
@@ -426,6 +431,7 @@ class AgentVerseTaskAdapter:
                     "prompt": "Harness² controlled read-only experiment",
                     "trigger": {"kind": "manual"},
                     "mode": "ask",
+                    "budget": {"run_usd": self.max_run_usd, "day_usd": self.max_run_usd},
                     "notify": "never",
                     "on_question": "deny",
                     "overlap": "skip",
