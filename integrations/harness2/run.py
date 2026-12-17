@@ -29,6 +29,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--run-timeout", type=int, default=7200)
     p.add_argument("--poll-interval", type=float, default=3.0)
     p.add_argument("--proposer-timeout", type=int, default=3600)
+    p.add_argument("--agentverse-run-budget-usd", type=float, default=os.getenv("AGENTVERSE_RUN_BUDGET_USD"))
     p.add_argument("--effort", default="high")
     p.add_argument("--preflight-only", action="store_true")
     p.add_argument("--confirm-disposable-workspace", action="store_true")
@@ -56,6 +57,7 @@ def _check_runtime(args) -> AgentVerseTaskAdapter:
         base_harness=args.base_harness,
         timeout=args.run_timeout,
         poll_interval=args.poll_interval,
+        max_run_usd=args.agentverse_run_budget_usd,
     )
 
 
@@ -146,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.confirm_disposable_workspace:
             raise AdapterError("before a live run, pass --confirm-disposable-workspace only after verifying this workspace is disposable and contains no secrets")
+        if args.agentverse_run_budget_usd is None or args.agentverse_run_budget_usd <= 0:
+            raise AdapterError("set --agentverse-run-budget-usd or AGENTVERSE_RUN_BUDGET_USD to a positive per-run cap")
         if not args.proposer_model or "/" not in args.proposer_model:
             raise AdapterError("set HARNESS2_IMPROVER_MODEL to an OpenCode provider/model id")
         if not shutil.which("opencode"):
