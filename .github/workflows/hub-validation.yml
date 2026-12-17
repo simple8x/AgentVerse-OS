@@ -1,0 +1,64 @@
+name: AgentVerse Hub validation
+
+on:
+  push:
+    branches:
+      - fix/hub-claude-codex-p1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust tests (agents + cloudd)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Test agents service
+        run: cargo test --manifest-path agents/Cargo.toml --locked
+      - name: Test cloudd service
+        run: cargo test --manifest-path cloudd/Cargo.toml --locked
+
+  ui:
+    name: Svelte check + production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agents/ui
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            agents/ui
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: agents/ui/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Svelte and TypeScript diagnostics
+        run: npm run check
+      - name: Production build
+        run: npm run build
+
+  e2e-script:
+    name: E2E script static validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Python syntax check
+        run: python3 -m py_compile agents/e2e/hub_claude_codex_check.py
