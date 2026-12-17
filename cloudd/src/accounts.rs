@@ -95,6 +95,17 @@ pub fn parse_agy_models(out: &str) -> Vec<String> {
     out.lines().filter_map(|l| { let mut it = l.split('\t'); let id = it.next()?.trim(); let name = it.next()?; if id.is_empty() || name.trim().is_empty() || id.contains(' ') { None } else { Some(id.to_string()) } }).collect()
 }
 
+/// Whether an account belongs to the engine requesting it. Project defaults must not cross provider boundaries.
+fn account_matches_agent(account_provider: &str, agent: &str) -> bool {
+    match agent {
+        "claude" => matches!(account_provider, "claude" | "anthropic"),
+        "codex" => matches!(account_provider, "codex" | "openai"),
+        "gemini" => matches!(account_provider, "gemini" | "google"),
+        "antigravity" => account_provider == "antigravity",
+        _ => false,
+    }
+}
+
 /// Variables the project gate sets via env.sh: a subscription or key account must unset them, otherwise the CLI goes to the
 /// gate.
 fn gate_vars(provider: &str) -> &'static [&'static str] {
@@ -429,6 +440,12 @@ impl Service {
             }
         }
         let Some(mut id) = chosen else { return Ok(()) };
+        if let Some(agent) = body.get("agent").and_then(|a| a.as_str()) {
+            let account = self.account(&id)?;
+            if !account_matches_agent(&account.provider, agent) {
+                bail!("недопустимое значение: аккаунт {} провайдера {} не подходит для агента {}", id, account.provider, agent);
+            }
+        }
         // §9.7: the default account is blocked by a limit → a free one from the pool (an explicitly chosen account
         // is not substituted)
         if explicit_given.is_none() { if let Some((next, note)) = self.pool_substitute(&id).await {
@@ -450,6 +467,17 @@ mod tests {
 
     fn acc(provider: &str, kind: &str, files: &[&str], env_keys: &[&str]) -> Account {
         Account { id: format!("{provider}-1"), provider: provider.into(), kind: kind.into(), label: "t".into(), created_at: String::new(), env_keys: env_keys.iter().map(|s| s.to_string()).collect(), files: files.iter().map(|s| s.to_string()).collect(), imported_from: None, pool: false, stamp: 0, models: Vec::new() }
+    }
+
+    #[test]
+    fn account_provider_must_match_engine() {
+        assert!(account_matches_agent("claude", "claude"));
+        assert!(account_matches_agent("anthropic", "claude"));
+        assert!(account_matches_agent("codex", "codex"));
+        assert!(account_matches_agent("openai", "codex"));
+        assert!(!account_matches_agent("claude", "codex"));
+        assert!(!account_matches_agent("codex", "claude"));
+        assert!(!account_matches_agent("gate", "codex"));
     }
 
     #[test]
