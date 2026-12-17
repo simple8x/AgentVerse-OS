@@ -135,6 +135,23 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn("input", safe)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz123456", safe["text"])
 
+    def test_live_execute_requires_explicit_run_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / "base"
+            base.mkdir()
+            (base / "AGENTS.md").write_text("Read only.", encoding="utf-8")
+            task = root / "task.md"
+            task.write_text("Inspect.", encoding="utf-8")
+            client = FakeClient()
+            adapter = AgentVerseTaskAdapter(
+                client=client, agent_id="base-agent", workspace="audit",
+                task_file=task, runs_root=root / "runs", base_harness=base,
+            )
+            with self.assertRaises(AdapterError):
+                adapter.execute(task.stem, None, "missing-budget")
+            self.assertEqual(client.created, [])
+
     def test_timeout_keeps_temporary_agent_for_safe_recovery(self):
         class SlowClient(FakeClient):
             def wait_run(self, agent_id, run_id, *, timeout, poll_interval):
@@ -151,7 +168,7 @@ class AdapterTests(unittest.TestCase):
             adapter = AgentVerseTaskAdapter(
                 client=client, agent_id="base-agent", workspace="audit",
                 task_file=task, runs_root=root / "runs", base_harness=base,
-                timeout=1, poll_interval=0,
+                timeout=1, poll_interval=0, max_run_usd=0.25,
             )
             with self.assertRaises(TimeoutError):
                 adapter.execute(task.stem, None, "timeout-case")
@@ -179,6 +196,7 @@ class AdapterTests(unittest.TestCase):
                 base_harness=base,
                 timeout=10,
                 poll_interval=0,
+                max_run_usd=0.25,
             )
             run_dir = adapter.execute(task.stem, None, "agentverse-av-seq1/task/base1")
             self.assertTrue(adapter.delivered(run_dir))
@@ -189,6 +207,7 @@ class AdapterTests(unittest.TestCase):
             self.assertFalse(manifest["cleanup_pending"])
             self.assertFalse(client.created[0]["remember"])
             self.assertTrue(client.created[0]["can_routine"])
+            self.assertEqual(client.routines_created[0]["budget"], {"run_usd": 0.25, "day_usd": 0.25})
             self.assertEqual(client.routines_created[0]["notify"], "never")
             self.assertEqual(client.routines_created[0]["on_question"], "deny")
             self.assertIn("read-only analysis run", client.started[0][1])
