@@ -4,11 +4,12 @@ This deployment target is a **non-root Debian 12 container**, not a Hub host.
 It runs the existing `cloudos-agentd` binary without systemd, Docker or Incus.
 It does not install the Hub and does not change the A15 Batch Runner test semantics.
 
-## A15 app.py integration
+## Companion A15 app.py artifact
 
-The companion `AIOS_Solare_A15_V3.5_app.py` adds a guarded lifecycle API to the
-existing A15 V3.4 Batch Runner. It preserves the existing `/health`, `/a15`,
-`/batch`, `/batch/status`, and `/batch/report` routes.
+The companion `AIOS_Solare_A15_V3.5_app.py` is supplied separately to the
+operator; it is not part of this repository PR. It extends the existing A15
+V3.4 Batch Runner and preserves `/health`, `/a15`, `/batch`,
+`/batch/status`, and `/batch/report`.
 
 - `GET /agentverse/preflight`: read-only host/container inspection.
 - `POST /agentverse/install`: verifies a pre-staged executable against an
@@ -33,8 +34,8 @@ it rejects public, wildcard, loopback and IPv6 binds. The token is stored under
 - Do not expose agentd's HTTP port directly to the public Internet. The protocol
   is plain HTTP with a Bearer Token; it does not provide TLS.
 - Do not use `--insecure`.
-- The supervisor accepts only a fixed agentd binary and fixed arguments. It is
-  not a shell/command execution API.
+- The app starts only a fixed binary with fixed arguments. It is not a
+  shell/command execution API.
 - Do not place provider credentials in the supervisor environment. Configure
   Claude/Codex CLI authentication separately and deliberately.
 
