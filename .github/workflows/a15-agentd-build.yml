@@ -46,10 +46,9 @@ jobs:
           file "$BIN"
           readelf -h "$BIN" | grep -E 'Class:|Machine:'
           readelf -l "$BIN" | grep 'Requesting program interpreter'
-          sha256sum "$BIN" | tee agentd-sha256.txt
           mkdir -p artifact
           install -m 0755 "$BIN" artifact/cloudos-agentd
-          install -m 0644 agentd-sha256.txt artifact/SHA256SUMS
+          (cd artifact && sha256sum cloudos-agentd > SHA256SUMS)
           printf '%s\n' "${GITHUB_SHA}" > artifact/SOURCE_COMMIT
       - name: Upload A15 Linux x86_64 binary
         uses: actions/upload-artifact@v4
