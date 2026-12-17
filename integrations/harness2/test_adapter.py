@@ -40,6 +40,7 @@ class FakeClient:
         self.deleted_agents = []
         self.deleted_skills = []
         self.started = []
+        self.routines_created = []
         self.agent = dict(AGENT)
 
     def get_agent(self, agent_id):
@@ -49,8 +50,12 @@ class FakeClient:
         self.created.append(payload)
         return {"id": "temporary-agent"}
 
-    def start_run(self, agent_id, prompt):
-        self.started.append((agent_id, prompt))
+    def create_routine(self, payload):
+        self.routines_created.append(payload)
+        return {"id": "routine-1"}
+
+    def start_routine(self, routine_id, prompt):
+        self.started.append((routine_id, prompt))
         return {"run": {"id": "run-1", "project": "audit", "session": "session-1", "status": "running"}}
 
     def wait_run(self, agent_id, run_id, *, timeout, poll_interval):
@@ -88,7 +93,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(clone["memory"], "")
         self.assertEqual(clone["skills"], [])
         self.assertFalse(clone["can_mail"])
-        self.assertFalse(clone["can_routine"])
+        self.assertTrue(clone["can_routine"])
         self.assertEqual(clone["mode"], "ask")
         self.assertNotIn("id", clone)
 
@@ -183,6 +188,9 @@ class AdapterTests(unittest.TestCase):
             manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
             self.assertFalse(manifest["cleanup_pending"])
             self.assertFalse(client.created[0]["remember"])
+            self.assertTrue(client.created[0]["can_routine"])
+            self.assertEqual(client.routines_created[0]["notify"], "never")
+            self.assertEqual(client.routines_created[0]["on_question"], "deny")
             self.assertIn("Do not emit lines beginning with MEMORY:", client.started[0][1])
 
 
