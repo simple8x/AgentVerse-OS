@@ -19,6 +19,14 @@ class PrivateBindTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             SUPERVISOR._private_bind("164.152.123.70:7200")
 
+    def test_documentation_range_rejected(self):
+        with self.assertRaises(ValueError):
+            SUPERVISOR._private_bind("192.0.2.10:7200")
+
+    def test_reserved_benchmark_range_rejected(self):
+        with self.assertRaises(ValueError):
+            SUPERVISOR._private_bind("198.18.0.10:7200")
+
     def test_wildcard_rejected(self):
         with self.assertRaises(ValueError):
             SUPERVISOR._private_bind("0.0.0.0:7200")
