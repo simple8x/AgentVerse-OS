@@ -1,0 +1,2 @@
+# Harness² is pinned to an immutable upstream revision.
+harness2 @ git+https://github.com/google-research/harness2.git@6868817518876de8fd170c6a8354daca273b6191
