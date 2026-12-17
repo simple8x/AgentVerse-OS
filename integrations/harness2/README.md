@@ -59,6 +59,7 @@ export AGENTVERSE_AGENTS_URL=http://127.0.0.1:7300
 export AGENTVERSE_CORE_URL=http://127.0.0.1:7100
 export AGENTVERSE_AGENT_ID=<dedicated-claude-agent-id>
 export AGENTVERSE_WORKSPACE=<disposable-project-name>
+export AGENTVERSE_RUN_BUDGET_USD=<per-rollout-usd-cap>
 export HARNESS2_IMPROVER_MODEL=<opencode-provider/model>
 # If using OpenRouter, also export OPENROUTER_API_KEY.
 ~~~
@@ -77,7 +78,7 @@ No model call or AgentVerse run is made during preflight.
 
 ## One-task E2E pilot
 
-Start with k=1 and one mode. A Harness² step uses multiple executor and proposer sessions; this is not a zero-cost operation.
+Start with k=1 and one mode. A Harness² step uses 4k AgentVerse executor rollouts and 3k proposer sessions (so k=1 uses four executor runs and three proposer calls). The AgentVerse budget is a per-rollout cap; it does not cap OpenCode proposer spend. Set a provider-side usage limit for the proposer as well.
 
 ~~~bash
 python -m integrations.harness2.run \
@@ -85,10 +86,11 @@ python -m integrations.harness2.run \
   --k 1 \
   --mode sequential \
   --run-timeout 7200 \
+  --agentverse-run-budget-usd "$AGENTVERSE_RUN_BUDGET_USD" \
   --confirm-disposable-workspace
 ~~~
 
-The adapter writes the Harness² run summary, candidate harnesses, transcripts and experience library under ./runs/. It prints the selected candidate path. **It does not promote that candidate.** Review it and run independent tests before considering any manual adoption.
+The adapter writes the Harness² run summary, candidate harnesses, transcripts and experience library under ./runs/. It prints the selected candidate path. AgentVerse run/session records are intentionally retained as evidence; the temporary agent, its routine and its owned skills are removed after a terminal run. **It does not promote that candidate.** Review it and run independent tests before considering any manual adoption.
 
 ## Tests
 
