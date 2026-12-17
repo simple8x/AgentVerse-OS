@@ -191,7 +191,7 @@ class AdapterTests(unittest.TestCase):
             self.assertTrue(client.created[0]["can_routine"])
             self.assertEqual(client.routines_created[0]["notify"], "never")
             self.assertEqual(client.routines_created[0]["on_question"], "deny")
-            self.assertIn("Do not emit lines beginning with MEMORY:", client.started[0][1])
+            self.assertIn("read-only analysis run", client.started[0][1])
 
 
 if __name__ == "__main__":
