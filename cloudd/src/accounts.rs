@@ -482,7 +482,7 @@ mod tests {
         assert!(account_matches_agent("openai", "codex"));
         assert!(!account_matches_agent("claude", "codex"));
         assert!(!account_matches_agent("codex", "claude"));
-        assert!(!account_matches_agent("gate", "codex"));
+        assert!(!account_matches_agent("unknown", "codex"));
     }
 
     #[test]
