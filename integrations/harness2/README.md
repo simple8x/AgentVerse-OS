@@ -68,7 +68,7 @@ The HARNESS2_IMPROVER_MODEL value is an OpenCode model ID such as provider/model
 
 ~~~bash
 python -m integrations.harness2.run \
-  --task-file ./tasks/read-only-audit.md \
+  --task-file integrations/harness2/examples/read-only-audit.md \
   --preflight-only
 ~~~
 
@@ -80,7 +80,7 @@ Start with k=1 and one mode. A Harness² step uses multiple executor and propose
 
 ~~~bash
 python -m integrations.harness2.run \
-  --task-file ./tasks/read-only-audit.md \
+  --task-file integrations/harness2/examples/read-only-audit.md \
   --k 1 \
   --mode sequential \
   --run-timeout 7200 \
