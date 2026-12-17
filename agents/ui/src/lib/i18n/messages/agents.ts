@@ -3,6 +3,7 @@
 import { defineMessages } from '../define';
 export default defineMessages({
   en: {
+    'rt.accountInherit': 'inherit project default',
     'agents.account': 'account', 'agents.accountGate': 'via project gate', 'agents.accountReassign': 'Reassign the session to another account (restart with the same history)',
     'agents.notifyPhone': 'Notifications on the phone', 'agents.notifyHow': 'In the ntfy app add this server with the user and password, then subscribe to the topic — the core pushes «agent is waiting» and «agent finished» when Desktop is away.', 'agents.notifyTopic': 'topic', 'agents.notifyUser': 'user', 'agents.notifyPassword': 'password', 'agents.notifyNoNtfy': 'ntfy is not installed — install it from the Store to get pushes on the phone.',
     'agents.newChat': 'Chat', 'agents.image': 'photo', 'agents.thinking': 'thinking', 'agents.toolDone': 'done', 'agents.allowRetry': 'Allow and retry', 'agents.allowRetrying': 'allowing…', 'agents.allowRetryHint': 'Antigravity cannot ask in the «ask» mode: add a rule for this call to the project rules, restart the agent and let it continue', 'agents.allowRetryDone': 'Rule {rule} added — the agent continues', 'agents.toolError': 'error',
@@ -31,6 +32,7 @@ export default defineMessages({
     'agents.openIde': 'code-server', 'agents.refresh': 'Refresh',
   },
   ru: {
+    'rt.accountInherit': 'наследовать аккаунт проекта',
     'agents.account': 'аккаунт', 'agents.accountGate': 'через gate проекта', 'agents.accountReassign': 'Переназначить сессию на другой аккаунт (перезапуск с той же историей)',
     'agents.notifyPhone': 'Уведомления на телефон', 'agents.notifyHow': 'В приложении ntfy добавь этот сервер с пользователем и паролем и подпишись на тему — ядро шлёт «агент ждёт» и «агент закончил», когда Desktop не открыт.', 'agents.notifyTopic': 'тема', 'agents.notifyUser': 'пользователь', 'agents.notifyPassword': 'пароль', 'agents.notifyNoNtfy': 'ntfy не установлен — поставь его из Store, чтобы получать push на телефон.',
     'agents.newChat': 'Чат', 'agents.image': 'фото', 'agents.thinking': 'размышления', 'agents.toolDone': 'готово', 'agents.allowRetry': 'Разрешить и повторить', 'agents.allowRetrying': 'разрешаю…', 'agents.allowRetryHint': 'Antigravity не умеет спрашивать в режиме «спрашивать»: добавить правило для этого вызова в правила проекта, перезапустить агента и дать ему продолжить', 'agents.allowRetryDone': 'Правило {rule} добавлено — агент продолжает', 'agents.toolError': 'ошибка',
@@ -59,6 +61,7 @@ export default defineMessages({
     'agents.openIde': 'code-server', 'agents.refresh': 'Обновить',
   },
   uk: {
+    'rt.accountInherit': 'успадкувати акаунт проєкту',
     'agents.account': 'акаунт', 'agents.accountGate': 'через gate проєкту', 'agents.accountReassign': 'Перепризначити сесію на інший акаунт (перезапуск із тією ж історією)',
     'agents.notifyPhone': 'Сповіщення на телефон', 'agents.notifyHow': 'У застосунку ntfy додай цей сервер із користувачем і паролем та підпишись на тему — ядро надсилає «агент чекає» і «агент закінчив», коли Desktop не відкрито.', 'agents.notifyTopic': 'тема', 'agents.notifyUser': 'користувач', 'agents.notifyPassword': 'пароль', 'agents.notifyNoNtfy': 'ntfy не встановлено — постав його зі Store, щоб отримувати push на телефон.',
     'agents.newChat': 'Чат', 'agents.image': 'фото', 'agents.thinking': 'міркування', 'agents.toolDone': 'готово', 'agents.allowRetry': 'Дозволити й повторити', 'agents.allowRetrying': 'дозволяю…', 'agents.allowRetryHint': 'Antigravity не вміє питати в режимі «питати»: додати правило для цього виклику до правил проєкту, перезапустити агента й дати йому продовжити', 'agents.allowRetryDone': 'Правило {rule} додано — агент продовжує', 'agents.toolError': 'помилка',
@@ -87,6 +90,7 @@ export default defineMessages({
     'agents.openIde': 'code-server', 'agents.refresh': 'Оновити',
   },
   es: {
+    'rt.accountInherit': 'heredar la cuenta del proyecto',
     'agents.account': 'cuenta', 'agents.accountGate': 'vía gate del proyecto', 'agents.accountReassign': 'Reasignar la sesión a otra cuenta (reinicio con el mismo historial)',
     'agents.notifyPhone': 'Notificaciones en el móvil', 'agents.notifyHow': 'En la app ntfy añade este servidor con el usuario y la contraseña y suscríbete al tema: el núcleo envía «el agente espera» y «el agente terminó» cuando el Desktop no está abierto.', 'agents.notifyTopic': 'tema', 'agents.notifyUser': 'usuario', 'agents.notifyPassword': 'contraseña', 'agents.notifyNoNtfy': 'ntfy no está instalado: instálalo desde la Store para recibir push en el móvil.',
     'agents.newChat': 'Chat', 'agents.image': 'foto', 'agents.thinking': 'razonamiento', 'agents.toolDone': 'hecho', 'agents.allowRetry': 'Permitir y repetir', 'agents.allowRetrying': 'permitiendo…', 'agents.allowRetryHint': 'Antigravity no puede preguntar en el modo «preguntar»: añadir una regla para esta llamada a las reglas del proyecto, reiniciar el agente y dejar que continúe', 'agents.allowRetryDone': 'Regla {rule} añadida — el agente continúa', 'agents.toolError': 'error',
