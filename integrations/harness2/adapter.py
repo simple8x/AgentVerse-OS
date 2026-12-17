@@ -115,10 +115,13 @@ class AgentVerseClient:
     def create_agent(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request(self.agents_url, "/agents/api/agents", "POST", payload)
 
-    def start_run(self, agent_id: str, prompt: str) -> dict[str, Any]:
-        aid = urllib.parse.quote(agent_id, safe="")
+    def create_routine(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request(self.agents_url, "/agents/api/routines", "POST", payload)
+
+    def start_routine(self, routine_id: str, prompt: str) -> dict[str, Any]:
+        rid = urllib.parse.quote(routine_id, safe="")
         return self._request(
-            self.agents_url, f"/agents/api/agents/{aid}/run", "POST", {"prompt": prompt}
+            self.agents_url, f"/agents/api/routines/{rid}/run", "POST", {"prompt": prompt}
         )
 
     def get_run(self, agent_id: str, run_id: str) -> dict[str, Any] | None:
@@ -198,7 +201,8 @@ def temporary_agent_payload(agent: dict[str, Any], run_id: str) -> dict[str, Any
         "reflect": False,
         "skills": [],
         "can_mail": False,
-        "can_routine": False,
+        # The adapter creates exactly one manual routine with notify=never and on_question=deny.
+        "can_routine": True,
         "mode": "ask",
     })
     return payload
@@ -409,13 +413,40 @@ class AgentVerseTaskAdapter:
             "task_id": task_id,
             "temporary_agent_id": temp_id,
             "agent_run_id": None,
+            "routine_id": None,
             "status": "created",
             "cleanup_pending": True,
         }
         _atomic_json(manifest_path, manifest)
         terminal = False
         try:
-            started = self.client.start_run(temp_id, prompt).get("run")
+            try:
+                routine = self.client.create_routine({
+                    "name": f"Harness2 probe {hashlib.sha256(run_id.encode()).hexdigest()[:10]}",
+                    "agent": temp_id,
+                    "prompt": "Harness² controlled read-only experiment",
+                    "trigger": {"kind": "manual"},
+                    "mode": "ask",
+                    "notify": "never",
+                    "on_question": "deny",
+                    "overlap": "skip",
+                    "enabled": True,
+                    "retries": False,
+                })
+                routine_id = str(routine.get("id") or "")
+                if not routine_id:
+                    raise AdapterError("AgentVerse did not return an id for the temporary routine")
+                manifest["routine_id"] = routine_id
+                _atomic_json(manifest_path, manifest)
+            except Exception:
+                # No run can start without the routine id. Deleting the temporary agent
+                # also removes any routine created before an ambiguous HTTP response.
+                self._cleanup_temporary_agent(temp_id)
+                manifest["status"] = "start_failed"
+                manifest["cleanup_pending"] = False
+                _atomic_json(manifest_path, manifest)
+                raise
+            started = self.client.start_routine(routine_id, prompt).get("run")
             if not isinstance(started, dict) or not started.get("id"):
                 raise AdapterError("AgentVerse did not return a run id")
             manifest["agent_run_id"] = str(started["id"])
