@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import secrets
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -25,7 +24,10 @@ def _private_bind(value: str) -> tuple[str, int]:
         port = int(raw_port)
     except (ValueError, TypeError) as exc:
         raise ValueError("listen must be an IP:port pair") from exc
-    # RFC1918, IPv6 ULA, and Tailscale's CGNAT range are acceptable.
+    # IPv4 only: cloudd's current addr:port client formats IPv4 endpoints.
+    # RFC1918 and Tailscale's CGNAT range are acceptable.
+    if addr.version != 4:
+        raise ValueError("only IPv4 private interface addresses are supported")
     cgnat = ipaddress.ip_network("100.64.0.0/10")
     if addr.is_unspecified or addr.is_loopback or addr.is_multicast:
         raise ValueError("listen must be a private non-loopback interface address")
@@ -55,17 +57,25 @@ def _token(path: Path) -> None:
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-        return True
+        # Treat a zombie as stopped; kill(pid, 0) alone reports it as present.
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        return stat.rsplit(")", 1)[-1].strip().split()[0] != "Z"
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
+    except (OSError, IndexError):
+        return False
 
 
-def _read_pid(path: Path) -> int | None:
+def _read_pid(path: Path, binary: Path) -> int | None:
     try:
         pid = int(path.read_text(encoding="ascii").strip())
-        return pid if pid > 1 and _alive(pid) else None
+        if pid <= 1 or not _alive(pid):
+            return None
+        # A stale PID file must never make stop() signal an unrelated process.
+        argv0 = Path(f"/proc/{pid}/cmdline").read_bytes().split(bytes([0]), 1)[0].decode()
+        return pid if Path(argv0).resolve() == binary else None
     except (OSError, ValueError):
         return None
 
@@ -84,7 +94,7 @@ def main() -> int:
         raise SystemExit("binary must be an executable regular file")
     token_path, pid_path, log_path = _paths(args.state_dir.resolve())
 
-    pid = _read_pid(pid_path)
+    pid = _read_pid(pid_path, binary)
     if args.action == "status":
         print(json.dumps({"running": pid is not None, "pid": pid, "listen": f"{host}:{port}"}))
         return 0 if pid is not None else 1
