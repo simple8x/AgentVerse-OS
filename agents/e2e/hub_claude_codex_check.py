@@ -1,13 +1,10 @@
-import json, os, random, ssl, string, time, urllib.request, urllib.error
+import json, os, random, string, time, urllib.request, urllib.error
 
 HOST = os.environ.get("EDGE_HOST")
 PROJECT = os.environ.get("PROJECT", "alpha")
 if not HOST:
     raise SystemExit("EDGE_HOST must point at the AgentVerse OS instance under test")
 MARK = "hub-" + "".join(random.choice(string.ascii_lowercase) for _ in range(8))
-ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
 created_agents, created_runs, created_sessions = [], [], []
 
 def request(path, method="GET", body=None):
@@ -15,7 +12,7 @@ def request(path, method="GET", body=None):
     req = urllib.request.Request(f"https://{HOST}{path}", data=data, method=method,
                                  headers={"Content-Type": "application/json"} if data is not None else {})
     try:
-        with urllib.request.urlopen(req, context=ctx, timeout=120) as r:
+        with urllib.request.urlopen(req, timeout=120) as r:
             raw = r.read()
             return r.status, json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
@@ -23,6 +20,8 @@ def request(path, method="GET", body=None):
         try: value = json.loads(raw) if raw else {}
         except Exception: value = {}
         return e.code, value
+    except (urllib.error.URLError, TimeoutError) as e:
+        return 0, {"error": str(e)}
 
 def check(label, passed, detail=""):
     print(("PASS " if passed else "FAIL ") + label + (": " + str(detail) if detail else ""), flush=True)
