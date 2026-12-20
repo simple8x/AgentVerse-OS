@@ -138,7 +138,7 @@ if [ ! -f "$CODE_SERVER" ] || [ "${USE_CACHED}" != true ]; then
     echo "Downloaded code-server archive is empty; refusing to install." >&2
     exit 1
   fi
-  if ! printf '%s  %s\\n' "$CODE_SERVER_SHA256" "$ARCHIVE_TMP" | sha256sum --check --status; then
+  if ! printf '%s  %s\n' "$CODE_SERVER_SHA256" "$ARCHIVE_TMP" | sha256sum --check --status; then
     cleanup_code_server_stage
     echo "code-server release SHA-256 mismatch; refusing to install." >&2
     exit 1
