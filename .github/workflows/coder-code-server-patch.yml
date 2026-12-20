@@ -1,0 +1,39 @@
+name: Coder code-server patch validation
+
+on:
+  pull_request:
+    paths:
+      - "patches/coder-code-server/**"
+      - ".github/workflows/coder-code-server-patch.yml"
+  push:
+    branches:
+      - "fix/code-server-installer-download-guard"
+    paths:
+      - "patches/coder-code-server/**"
+      - ".github/workflows/coder-code-server-patch.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-upstream-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out AgentVerse-OS
+        uses: actions/checkout@v4
+
+      - name: Fetch current Coder registry source
+        run: |
+          git clone --depth 1 https://github.com/coder/registry.git "$RUNNER_TEMP/coder-registry"
+
+      - name: Apply patch and validate shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file="$RUNNER_TEMP/coder-registry/registry/coder/modules/code-server/run.sh"
+          test -s "$source_file"
+          patch --dry-run "$source_file" patches/coder-code-server/run.sh.patch
+          cp "$source_file" "$RUNNER_TEMP/run.sh"
+          patch "$RUNNER_TEMP/run.sh" patches/coder-code-server/run.sh.patch
+          bash -n "$RUNNER_TEMP/run.sh"
+          echo "Patch applies to current Coder registry source and resulting script parses."
