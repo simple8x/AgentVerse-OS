@@ -205,8 +205,7 @@ resource "coder_agent" "main" {
 # VS Code Web (code-server) as a path-based coder_app — subdomain apps are not needed (no
 # wildcard)
 module "code-server" {
-  source   = "registry.coder.com/coder/code-server/coder"
-  version  = "~> 1.0"
+  source   = "./modules/code-server"
   agent_id = coder_agent.main.id
   folder   = "/home/coder"
   # Agent extensions from Open VSX at every start: Claude Code and Codex (openai.chatgpt; sign-in with a ChatGPT subscription,
