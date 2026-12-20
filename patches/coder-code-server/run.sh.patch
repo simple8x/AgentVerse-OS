@@ -1,0 +1,32 @@
+--- a/run.sh
++++ b/run.sh
+@@
+-    output=$(curl -fsSL https://code-server.dev/install.sh | sh -s -- "$${ARGS[@]}")
+-    if [ $? -ne 0 ]; then
+-        echo "Failed to install code-server: $output"
+-        exit 1
+-    fi
++    # Download first; never execute an empty response after a failed curl.
++    INSTALLER_TMP="$(mktemp "${TMPDIR:-/tmp}/code-server-install.XXXXXX")"
++    if ! curl --fail --silent --show-error --location \
++        --retry 2 --connect-timeout 10 --max-time 180 \
++        --output "$INSTALLER_TMP" https://code-server.dev/install.sh; then
++        rm -f -- "$INSTALLER_TMP"
++        echo "Failed to download code-server installer; refusing to execute it." >&2
++        exit 1
++    fi
++    if [ ! -s "$INSTALLER_TMP" ]; then
++        rm -f -- "$INSTALLER_TMP"
++        echo "Downloaded code-server installer is empty; refusing to execute it." >&2
++        exit 1
++    fi
++    if ! output=$(sh "$INSTALLER_TMP" "$${ARGS[@]}"); then
++        rm -f -- "$INSTALLER_TMP"
++        echo "Failed to install code-server: $output" >&2
++        exit 1
++    fi
++    rm -f -- "$INSTALLER_TMP"
++    if [ ! -f "$CODE_SERVER" ] || [ ! -x "$CODE_SERVER" ]; then
++        echo "Installer returned success but executable is missing: $CODE_SERVER" >&2
++        exit 1
++    fi
