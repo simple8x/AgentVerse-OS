@@ -1,47 +1,40 @@
 # Coder code-server installer download guard
 
-## Problem
+## Root cause
 
-The published Coder code-server module install path pipes the remote installer
-directly into a shell:
+The Coder module installer path used:
 
 ```bash
-curl -fsSL https://code-server.dev/install.sh | sh -s -- "$${ARGS[@]}"
+output=$(curl -fsSL https://code-server.dev/install.sh | sh -s -- "$${ARGS[@]}")
+if [ $? -ne 0 ]; then
+  echo "Failed to install code-server: $output"
+  exit 1
+fi
 ```
 
-Without `pipefail`, a failed `curl` can leave the receiving shell with empty
-input and a successful exit status. The module can then report installation
-success even though the expected executable was never created; later symlink
-or extension steps fail with a misleading missing-file error.
+The pipeline did not enable `pipefail`. If curl failed while the receiving shell accepted empty input and returned success, the module continued as if installation had succeeded. Later operations then failed because the expected executable did not exist. This matches the workspace startup log supplied for `admin/alpha`.
 
-## Proposed patch
+## Remediation now in this branch
 
-Apply `run.sh.patch` to the matching upstream module `run.sh`. It changes the
-sequence to download → verify non-empty → execute → verify executable. Existing
-symlink and extension logic remains after the guarded block.
+- Vendored the Coder code-server module into `templates/incus/modules/code-server/`.
+- The vendored `run.sh` downloads the installer to a temporary file, rejects download errors and empty files, executes only the downloaded file, and verifies that the expected executable exists and is executable.
+- `templates/incus/main.tf` now references the local vendored module instead of the floating registry constraint `~> 1.0`.
+- The patch artifact remains under this directory for review against upstream source.
+- CI validates patch application to the current Coder registry source, shell syntax, and local module wiring.
 
-## Scope and evidence
+## Upstream source provenance
 
-- This is a patch artifact against the currently published upstream module
-  source, not a vendored copy of the module.
-- The exact historical module version resolved by workspace build #3 has not
-  been recovered. Do not assume the current registry version was used.
-- The active Coder template declares `version = "~> 1.0"`, which is not an
-  exact pin.
-- This patch is not yet integrated into the template and does not change any
-  running workspace.
+The vendored module files were fetched from the public `coder/registry` default branch:
+- `registry/coder/modules/code-server/main.tf`, blob SHA `f1f21ef85f19123bab7194b889068337d11ac10e`
+- `registry/coder/modules/code-server/run.sh`, blob SHA `2abcbdf263d4e16a70934b696ad14a7bef87b614`
 
-## Required validation before integration
+These are blob identifiers, not a claim about the exact registry release resolved by the historical workspace build. The exact historical module version for build #3 remains unknown.
 
-1. Obtain the exact `run.sh` for the module version to be deployed.
-2. Apply the patch and inspect the resulting diff; stop if the hunk does not
-   match cleanly or `CODE_SERVER` / `ARGS` differ.
-3. Run shell syntax validation.
-4. Test download failure, empty download, installer non-zero exit, installer
-   success without executable, and successful installation.
-5. Test in a disposable Coder template/workspace.
-6. Promote only after the code-server process starts, the Coder app health
-   check reports healthy, and the configured endpoint responds.
+## Verification boundary
 
-No production template, workspace, or deployment has been modified by this
-branch.
+CI passing proves the patch applies to the current fetched upstream source and the vendored shell script parses. It does not prove:
+- that the historical build #3 used this exact source revision;
+- that a disposable Coder workspace has completed a build with the vendored module;
+- that the live `admin/alpha` workspace was rebuilt or repaired by this change.
+
+No live workspace or production template has been changed by this branch. Promote only after a disposable workspace build, code-server process check, Coder app-health check, and endpoint probe all pass.
