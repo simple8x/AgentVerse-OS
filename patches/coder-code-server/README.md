@@ -24,11 +24,13 @@ The pipeline did not enable `pipefail`. If curl failed while the receiving shell
 
 ## Upstream source provenance
 
-The vendored module files were fetched from the public `coder/registry` default branch:
+The vendored module files were fetched from the public `coder/registry` repository at the pinned commit:
+- Registry commit: `6abc6438e083d9f8b24ec3b933b862d51213a8fb`
+- Commit URL: https://github.com/coder/registry/commit/6abc6438e083d9f8b24ec3b933b862d51213a8fb
 - `registry/coder/modules/code-server/main.tf`, blob SHA `f1f21ef85f19123bab7194b889068337d11ac10e`
 - `registry/coder/modules/code-server/run.sh`, blob SHA `2abcbdf263d4e16a70934b696ad14a7bef87b614`
 
-These are blob identifiers, not a claim about the exact registry release resolved by the historical workspace build. The exact historical module version for build #3 remains unknown.
+CI fetches this exact commit and verifies the checked-out HEAD before applying the patch. This pins the upstream source used for patch validation; it does not establish which registry revision the historical workspace build #3 resolved. That historical module version remains unknown.
 
 ## Verification boundary
 
