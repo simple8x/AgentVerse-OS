@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - "fix/code-server-installer-download-guard"
+      - "security/code-server-pinned-release-integrity"
     paths:
       - "patches/coder-code-server/**"
       - "templates/incus/**"
@@ -52,7 +53,9 @@ jobs:
         run: |
           set -euo pipefail
           bash -n templates/incus/modules/code-server/run.sh
-          grep -q 'Download first; never execute an empty response' templates/incus/modules/code-server/run.sh
+          grep -q 'CODE_SERVER_SHA256=' templates/incus/modules/code-server/run.sh
+          grep -q 'sha256sum --check --status' templates/incus/modules/code-server/run.sh
+          grep -q 'code-server release SHA-256 mismatch' templates/incus/modules/code-server/run.sh
           grep -q 'source   = "./modules/code-server"' templates/incus/main.tf
           echo "Vendored code-server module is wired into the Incus template."
 

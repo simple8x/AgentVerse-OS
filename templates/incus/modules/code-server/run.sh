@@ -108,33 +108,65 @@ if [ ! -f "$CODE_SERVER" ] || [ "${USE_CACHED}" != true ]; then
     ARGS+=("--version=${VERSION}")
   fi
 
-  # Download first; never execute an empty response after a failed curl.
-  INSTALLER_TMP="$(mktemp "$${TMPDIR:-/tmp}/code-server-install.XXXXXX")"
-  if [ -z "$INSTALLER_TMP" ]; then
-    echo "Failed to create temporary file for code-server installer; refusing to continue." >&2
+  # Install an immutable upstream standalone release; never execute a remotely fetched installer.
+  CODE_SERVER_VERSION="4.151.0"
+  CODE_SERVER_SHA256="91df6a8166151ff511b353a9e6b55eb07ac510c72f22d1ec2b6283e97a3bdd1a"
+  CODE_SERVER_ARCHIVE="code-server-$${CODE_SERVER_VERSION}-linux-amd64.tar.gz"
+  CODE_SERVER_URL="https://github.com/coder/code-server/releases/download/v$${CODE_SERVER_VERSION}/$${CODE_SERVER_ARCHIVE}"
+
+  INSTALL_STAGE="$(mktemp -d "$${TMPDIR:-/tmp}/code-server-stage.XXXXXX")"
+  if [ -z "$INSTALL_STAGE" ] || [ ! -d "$INSTALL_STAGE" ]; then
+    echo "Failed to create staging directory for code-server; refusing to continue." >&2
     exit 1
   fi
+  ARCHIVE_TMP="$INSTALL_STAGE/$${CODE_SERVER_ARCHIVE}"
+  EXTRACT_TMP="$INSTALL_STAGE/extracted"
+  mkdir -p "$EXTRACT_TMP"
+
+  cleanup_code_server_stage() {
+    rm -rf -- "$INSTALL_STAGE"
+  }
   if ! curl --fail --silent --show-error --location \
-      --retry 2 --connect-timeout 10 --max-time 180 \
-      --output "$INSTALLER_TMP" https://code-server.dev/install.sh; then
-      rm -f -- "$INSTALLER_TMP"
-      echo "Failed to download code-server installer; refusing to execute it." >&2
-      exit 1
+      --retry 2 --connect-timeout 10 --max-time 600 \
+      --output "$ARCHIVE_TMP" "$CODE_SERVER_URL"; then
+    cleanup_code_server_stage
+    echo "Failed to download code-server release; refusing to install." >&2
+    exit 1
   fi
-  if [ ! -s "$INSTALLER_TMP" ]; then
-      rm -f -- "$INSTALLER_TMP"
-      echo "Downloaded code-server installer is empty; refusing to execute it." >&2
-      exit 1
+  if [ ! -s "$ARCHIVE_TMP" ]; then
+    cleanup_code_server_stage
+    echo "Downloaded code-server archive is empty; refusing to install." >&2
+    exit 1
   fi
-  if ! output=$(sh "$INSTALLER_TMP" "$${ARGS[@]}"); then
-      rm -f -- "$INSTALLER_TMP"
-      echo "Failed to install code-server: $output" >&2
-      exit 1
+  if ! printf '%s  %s\n' "$CODE_SERVER_SHA256" "$ARCHIVE_TMP" | sha256sum --check --status; then
+    cleanup_code_server_stage
+    echo "code-server release SHA-256 mismatch; refusing to install." >&2
+    exit 1
   fi
-  rm -f -- "$INSTALLER_TMP"
+  if ! tar -tzf "$ARCHIVE_TMP" >/dev/null; then
+    cleanup_code_server_stage
+    echo "Downloaded code-server archive is invalid; refusing to install." >&2
+    exit 1
+  fi
+  if ! tar -xzf "$ARCHIVE_TMP" -C "$EXTRACT_TMP" --strip-components=1; then
+    cleanup_code_server_stage
+    echo "Failed to extract code-server release; refusing to install." >&2
+    exit 1
+  fi
+  if [ ! -f "$EXTRACT_TMP/bin/code-server" ] || [ ! -x "$EXTRACT_TMP/bin/code-server" ]; then
+    cleanup_code_server_stage
+    echo "Verified archive does not contain an executable code-server binary." >&2
+    exit 1
+  fi
+  if ! mkdir -p "$INSTALL_PREFIX" || ! cp -a "$EXTRACT_TMP/." "$INSTALL_PREFIX/"; then
+    cleanup_code_server_stage
+    echo "Failed to place verified code-server release in $INSTALL_PREFIX." >&2
+    exit 1
+  fi
+  cleanup_code_server_stage
   if [ ! -f "$CODE_SERVER" ] || [ ! -x "$CODE_SERVER" ]; then
-      echo "Installer returned success but executable is missing: $CODE_SERVER" >&2
-      exit 1
+    echo "Verified release installed but executable is missing: $CODE_SERVER" >&2
+    exit 1
   fi
   printf "🥳 code-server has been installed in ${INSTALL_PREFIX}\n\n"
 fi
