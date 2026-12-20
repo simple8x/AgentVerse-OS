@@ -46,3 +46,8 @@ libc = "0.2"   # pidfd_open / pidfd_send_signal and openat for the memory pressu
 
 [dev-dependencies]
 tempfile = "3"
+
+[build-dependencies]
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
