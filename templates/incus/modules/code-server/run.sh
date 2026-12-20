@@ -111,15 +111,15 @@ if [ ! -f "$CODE_SERVER" ] || [ "${USE_CACHED}" != true ]; then
   # Install an immutable upstream standalone release; never execute a remotely fetched installer.
   CODE_SERVER_VERSION="4.151.0"
   CODE_SERVER_SHA256="91df6a8166151ff511b353a9e6b55eb07ac510c72f22d1ec2b6283e97a3bdd1a"
-  CODE_SERVER_ARCHIVE="code-server-${CODE_SERVER_VERSION}-linux-amd64.tar.gz"
-  CODE_SERVER_URL="https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${CODE_SERVER_ARCHIVE}"
+  CODE_SERVER_ARCHIVE="code-server-$${CODE_SERVER_VERSION}-linux-amd64.tar.gz"
+  CODE_SERVER_URL="https://github.com/coder/code-server/releases/download/v$${CODE_SERVER_VERSION}/$${CODE_SERVER_ARCHIVE}"
 
   INSTALL_STAGE="$(mktemp -d "$${TMPDIR:-/tmp}/code-server-stage.XXXXXX")"
   if [ -z "$INSTALL_STAGE" ] || [ ! -d "$INSTALL_STAGE" ]; then
     echo "Failed to create staging directory for code-server; refusing to continue." >&2
     exit 1
   fi
-  ARCHIVE_TMP="$INSTALL_STAGE/${CODE_SERVER_ARCHIVE}"
+  ARCHIVE_TMP="$INSTALL_STAGE/$${CODE_SERVER_ARCHIVE}"
   EXTRACT_TMP="$INSTALL_STAGE/extracted"
   mkdir -p "$EXTRACT_TMP"
 
