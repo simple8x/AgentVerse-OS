@@ -25,18 +25,21 @@ fn main() {
 
     let manifest = serde_json::to_vec_pretty(&components)
         .expect("serialize embedded component manifest");
-    // OUT_DIR = target/<profile>/build/<crate-hash>/out.
-    // Derive the profile directory from Cargo's actual output path.
-    let out_dir = std::path::PathBuf::from(
-        std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"),
+    // The release driver and build script share an explicit manifest path.
+    // Do not infer Cargo's target directory from OUT_DIR: target-dir overrides,
+    // workspace configuration, and future Cargo layout changes must not split
+    // the producer and consumer paths.
+    println!("cargo:rerun-if-env-changed=CLOUDD_EMBEDDED_COMPONENT_MANIFEST");
+    let manifest_path = std::path::PathBuf::from(
+        std::env::var_os("CLOUDD_EMBEDDED_COMPONENT_MANIFEST")
+            .expect("CLOUDD_EMBEDDED_COMPONENT_MANIFEST must be set by scripts/release.sh"),
     );
-    let profile_dir = out_dir
-        .ancestors()
-        .nth(3)
-        .expect("OUT_DIR must be target/<profile>/build/<hash>/out");
-
-    std::fs::write(profile_dir.join("embedded-components.json"), manifest)
-        .expect("write embedded component manifest");
+    let parent = manifest_path
+        .parent()
+        .expect("embedded component manifest path must have a parent");
+    std::fs::create_dir_all(parent).expect("create embedded component manifest directory");
+    std::fs::write(&manifest_path, manifest).expect("write embedded component manifest");
+    println!("cargo:warning=embedded component manifest: {}", manifest_path.display());
 }
 
 #[derive(serde::Serialize)]
