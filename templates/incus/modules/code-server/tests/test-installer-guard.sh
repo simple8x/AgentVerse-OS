@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/../../../../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
 MODULE="$ROOT/templates/incus/modules/code-server/run.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -11,7 +11,7 @@ awk '
   /^[[:space:]]*# Make the code-server available in PATH/ { exit }
   /# Download first; never execute an empty response/ { capture=1 }
   capture { print }
-' "$MODULE" | sed 's/\$\${/\${/g' > "$TMP/guard.sh"
+' "$MODULE" | sed 's/\$${/${/g' > "$TMP/guard.sh"
 
 cat > "$TMP/bin/curl" <<'CURL'
 #!/usr/bin/env bash
@@ -21,7 +21,7 @@ while (($#)); do
   if [[ "$1" == --output ]]; then out="$2"; shift 2; else shift; fi
 done
 [[ -n "$out" ]]
-case "\${CURL_MODE:-ok}" in
+case "${CURL_MODE:-ok}" in
   fail) exit 22 ;;
   empty) : > "$out" ;;
   ok) printf '# fake installer\n' > "$out" ;;
@@ -31,7 +31,7 @@ cat > "$TMP/bin/sh" <<'SH'
 #!/usr/bin/env bash
 set -eu
 printf x >> "$SH_CALLS"
-case "\${INSTALL_MODE:-ok}" in
+case "${INSTALL_MODE:-ok}" in
   fail) echo "simulated installer failure" >&2; exit 7 ;;
   missing) exit 0 ;;
   ok)
