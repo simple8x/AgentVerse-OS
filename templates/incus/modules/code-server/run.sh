@@ -122,7 +122,7 @@ if [ ! -f "$CODE_SERVER" ] || [ "${USE_CACHED}" != true ]; then
       echo "Downloaded code-server installer is empty; refusing to execute it." >&2
       exit 1
   fi
-  if ! output=$(sh "$INSTALLER_TMP" "${ARGS[@]}"); then
+  if ! output=$(sh "$INSTALLER_TMP" "$${ARGS[@]}"); then
       rm -f -- "$INSTALLER_TMP"
       echo "Failed to install code-server: $output" >&2
       exit 1
