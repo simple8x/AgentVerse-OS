@@ -1,6 +1,6 @@
 --- a/run.sh
 +++ b/run.sh
-@@
+@@ -832,5 +832,25 @@
 -    output=$(curl -fsSL https://code-server.dev/install.sh | sh -s -- "$${ARGS[@]}")
 -    if [ $? -ne 0 ]; then
 -        echo "Failed to install code-server: $output"
