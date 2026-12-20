@@ -38,7 +38,7 @@ cat > "$TMP/bin/tar" <<'TAR'
 #!/usr/bin/env bash
 set -eu
 case "$1" in
-  -tzf) [[ "${TAR_MODE:-ok}" == ok ]] ;;
+  -tzf) [[ "${TAR_MODE:-ok}" == ok || "${TAR_MODE:-ok}" == missing_binary ]] ;;
   -xzf)
     [[ "${TAR_MODE:-ok}" == ok || "${TAR_MODE:-ok}" == missing_binary ]] || exit 2
     shift; archive="$1"; shift
