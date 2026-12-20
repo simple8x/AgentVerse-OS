@@ -29,6 +29,11 @@ case "${CURL_MODE:-ok}" in
   ok) printf '# fake installer\n' > "$out" ;;
 esac
 CURL
+cat > "$TMP/bin/mktemp" <<'MKTEMP'
+#!/usr/bin/env bash
+if [[ "${MKTEMP_MODE:-ok}" == fail ]]; then exit 1; fi
+exec /usr/bin/mktemp "$@"
+MKTEMP
 cat > "$TMP/bin/sh" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -43,16 +48,16 @@ case "${INSTALL_MODE:-ok}" in
     ;;
 esac
 SH
-chmod +x "$TMP/bin/curl" "$TMP/bin/sh"
+chmod +x "$TMP/bin/curl" "$TMP/bin/mktemp" "$TMP/bin/sh"
 
 run_case() {
-  local name="$1" curl_mode="$2" install_mode="$3" expected="$4" expected_calls="$5"
+  local name="$1" curl_mode="$2" install_mode="$3" expected="$4" expected_calls="$5" mktemp_mode="${6:-ok}"
   local home="$TMP/$name"
   mkdir -p "$home"
   rm -f "$TMP/sh-calls"
   local rc=0
   PATH="$TMP/bin:/usr/bin:/bin" HOME="$home" TMPDIR="$home" \
-    CURL_MODE="$curl_mode" INSTALL_MODE="$install_mode" SH_CALLS="$TMP/sh-calls" \
+    CURL_MODE="$curl_mode" INSTALL_MODE="$install_mode" MKTEMP_MODE="$mktemp_mode" SH_CALLS="$TMP/sh-calls" \
     CODE_SERVER="$home/prefix/bin/code-server" \
     bash -c 'ARGS=(--method=standalone); source "$1"' _ "$TMP/guard.sh" \
     >"$home/stdout" 2>"$home/stderr" || rc=$?
@@ -66,6 +71,7 @@ run_case() {
 run_case download_failure fail ok 1 0
 run_case empty_download empty ok 1 0
 run_case partial_download partial ok 1 0
+run_case mktemp_failure ok ok 1 0 fail
 run_case installer_failure ok fail 1 1
 run_case missing_binary ok missing 1 1
 run_case success ok ok 0 1
