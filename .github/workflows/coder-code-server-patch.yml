@@ -36,3 +36,12 @@ jobs:
           patch -p1 < "$GITHUB_WORKSPACE/patches/coder-code-server/run.sh.patch"
           bash -n run.sh
           echo "Patch applies to current Coder registry source and resulting script parses."
+
+      - name: Validate vendored template module
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n templates/incus/modules/code-server/run.sh
+          grep -q 'Download first; never execute an empty response' templates/incus/modules/code-server/run.sh
+          grep -q 'source   = "./modules/code-server"' templates/incus/main.tf
+          echo "Vendored code-server module is wired into the Incus template."
