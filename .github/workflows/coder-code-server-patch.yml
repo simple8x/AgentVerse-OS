@@ -11,6 +11,7 @@ on:
       - "fix/code-server-installer-download-guard"
     paths:
       - "patches/coder-code-server/**"
+      - "templates/incus/**"
       - ".github/workflows/coder-code-server-patch.yml"
 
 permissions:
