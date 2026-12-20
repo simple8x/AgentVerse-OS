@@ -11,7 +11,7 @@ awk '
   /^[[:space:]]*# Make the code-server available in PATH/ { exit }
   /# Download first; never execute an empty response/ { capture=1 }
   capture { print }
-' "$MODULE" | sed 's/\$${/${/g' > "$TMP/guard.sh"
+' "$MODULE" | sed 's/\$\${/${/g' > "$TMP/guard.sh"
 
 cat > "$TMP/bin/curl" <<'CURL'
 #!/usr/bin/env bash
