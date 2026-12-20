@@ -48,6 +48,9 @@ jobs:
           grep -q 'source   = "./modules/code-server"' templates/incus/main.tf
           echo "Vendored code-server module is wired into the Incus template."
 
+      - name: Exercise installer failure and success paths
+        run: bash templates/incus/modules/code-server/tests/test-installer-guard.sh
+
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
