@@ -1,0 +1,66 @@
+name: Instabox release provenance
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "provenance/instabox-release-20261220"
+
+permissions: {}
+
+jobs:
+  build-and-attest:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libsqlite3-dev libudev-dev protobuf-compiler libclang-dev cmake musl-tools rsync
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            agents/ui/package-lock.json
+
+      - name: Install Rust toolchain and musl target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Build release package from this checkout
+        run: |
+          bash -n scripts/release.sh
+          bash scripts/release.sh
+          test -s dist/agentverse-os-*-x86_64.tar.gz
+          sha256sum dist/agentverse-os-*-x86_64.tar.gz | tee dist/SHA256SUMS
+          tar -tzf dist/agentverse-os-*-x86_64.tar.gz >/dev/null
+
+      - name: Generate GitHub artifact attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/agentverse-os-*-x86_64.tar.gz
+
+      - name: Upload release package and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: instabox-release-package
+          path: |
+            dist/agentverse-os-*-x86_64.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
