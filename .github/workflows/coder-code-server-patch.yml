@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "patches/coder-code-server/**"
+      - "templates/incus/**"
       - ".github/workflows/coder-code-server-patch.yml"
   push:
     branches:
@@ -45,3 +46,14 @@ jobs:
           grep -q 'Download first; never execute an empty response' templates/incus/modules/code-server/run.sh
           grep -q 'source   = "./modules/code-server"' templates/incus/main.tf
           echo "Vendored code-server module is wired into the Incus template."
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+
+      - name: Validate Incus template and local module
+        working-directory: templates/incus
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
