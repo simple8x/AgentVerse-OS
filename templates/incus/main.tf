@@ -53,12 +53,30 @@ data "coder_parameter" "runtime" {
   }
 }
 
+data "coder_parameter" "incus_project" {
+  name = "incus_project"
+  display_name = "Incus project (isolated)"
+  description = "Pre-created Incus project dedicated to this test; never use default."
+  type = "string"
+  default = "agentverse-pr4-test"
+  mutable = false
+}
+
+data "coder_parameter" "storage_pool" {
+  name = "storage_pool"
+  display_name = "Incus storage pool"
+  description = "Existing pool for isolated home volume; host capacity remains shared."
+  type = "string"
+  default = "incus-data"
+  mutable = false
+}
+
 data "coder_parameter" "network" {
   name         = "network"
   display_name = "Сеть проекта"
   description  = "Управляемая сеть Incus проекта (net-<project>), создаётся заранее — см. 02-networking"
   type         = "string"
-  default      = "net-alpha"
+  default      = "net-agentverse-pr4"
   mutable      = false
 }
 
@@ -311,8 +329,9 @@ resource "incus_storage_volume" "home" {
   # The name is by the immutable workspace id, not by the username/name: a rename must not
   # recreate the volume (Coder warns about this separately for persistent resources).
   name = "ws-home-${data.coder_workspace.me.id}"
-  pool = "default"
-  type = "custom"
+  pool    = data.coder_parameter.storage_pool.value
+  project = data.coder_parameter.incus_project.value
+  type    = "custom"
   # home_gb = 0 → no quota (needed for pools without size support, e.g. dir on a stand without
   # ZFS)
   config = data.coder_parameter.home_gb.value > 0 ? { size = "${data.coder_parameter.home_gb.value}GiB" } : {}
@@ -321,7 +340,9 @@ resource "incus_storage_volume" "home" {
 # ---------- instance ----------
 
 resource "incus_instance" "workspace" {
-  name    = local.ws_name # a human-readable name; a workspace rename recreates the instance, but the home volume (by id) is kept
+  project  = data.coder_parameter.incus_project.value
+  profiles = []
+  name     = local.ws_name # a human-readable name; a workspace rename recreates the instance, but the home volume (by id) is kept
   image   = data.coder_parameter.image.value
   type    = local.is_vm ? "virtual-machine" : "container"
   running = data.coder_workspace.me.start_count > 0 # stop = running=false, the instance is kept
@@ -346,6 +367,15 @@ resource "incus_instance" "workspace" {
   )
 
   device {
+    name = "root"
+    type = "disk"
+    properties = {
+      path = "/"
+      pool = data.coder_parameter.storage_pool.value
+    }
+  }
+
+  device {
     name = "eth0"
     type = "nic"
     properties = {
@@ -360,7 +390,7 @@ resource "incus_instance" "workspace" {
     properties = {
       path   = "/home/coder"
       source = incus_storage_volume.home.name
-      pool   = "default"
+      pool   = data.coder_parameter.storage_pool.value
     }
   }
 
