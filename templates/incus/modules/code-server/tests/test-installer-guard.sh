@@ -24,6 +24,7 @@ done
 [[ -n "$out" ]]
 case "${CURL_MODE:-ok}" in
   fail) exit 22 ;;
+  partial) printf '#!/bin/sh\n# truncated' > "$out"; exit 22 ;;
   empty) : > "$out" ;;
   ok) printf '# fake installer\n' > "$out" ;;
 esac
@@ -64,6 +65,7 @@ run_case() {
 
 run_case download_failure fail ok 1 0
 run_case empty_download empty ok 1 0
+run_case partial_download partial ok 1 0
 run_case installer_failure ok fail 1 1
 run_case missing_binary ok missing 1 1
 run_case success ok ok 0 1
