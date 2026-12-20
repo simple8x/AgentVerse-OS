@@ -100,14 +100,6 @@ if [ ! -f "$CODE_SERVER" ] || [ "${USE_CACHED}" != true ]; then
     rm "$CODER_SCRIPT_BIN_DIR/code-server"
   fi
 
-  ARGS=(
-    "--method=standalone"
-    "--prefix=${INSTALL_PREFIX}"
-  )
-  if [ -n "${VERSION}" ]; then
-    ARGS+=("--version=${VERSION}")
-  fi
-
   # Install an immutable upstream standalone release; never execute a remotely fetched installer.
   CODE_SERVER_VERSION="4.151.0"
   CODE_SERVER_SHA256="91df6a8166151ff511b353a9e6b55eb07ac510c72f22d1ec2b6283e97a3bdd1a"
