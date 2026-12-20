@@ -1,0 +1,71 @@
+name: Coder code-server patch validation
+
+on:
+  pull_request:
+    paths:
+      - "patches/coder-code-server/**"
+      - "templates/incus/**"
+      - ".github/workflows/coder-code-server-patch.yml"
+  push:
+    branches:
+      - "fix/code-server-installer-download-guard"
+    paths:
+      - "patches/coder-code-server/**"
+      - "templates/incus/**"
+      - ".github/workflows/coder-code-server-patch.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-upstream-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out AgentVerse-OS
+        uses: actions/checkout@v4
+
+      - name: Fetch pinned Coder registry source
+        env:
+          CODER_REGISTRY_COMMIT: 6abc6438e083d9f8b24ec3b933b862d51213a8fb
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/coder-registry"
+          git -C "$RUNNER_TEMP/coder-registry" remote add origin https://github.com/coder/registry.git
+          git -C "$RUNNER_TEMP/coder-registry" fetch --depth=1 origin "$CODER_REGISTRY_COMMIT"
+          git -C "$RUNNER_TEMP/coder-registry" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/coder-registry" rev-parse HEAD)" = "$CODER_REGISTRY_COMMIT"
+
+      - name: Apply patch and validate shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/upstream"
+          cp "$RUNNER_TEMP/coder-registry/registry/coder/modules/code-server/run.sh" "$RUNNER_TEMP/upstream/run.sh"
+          cd "$RUNNER_TEMP/upstream"
+          patch --dry-run -p1 < "$GITHUB_WORKSPACE/patches/coder-code-server/run.sh.patch"
+          patch -p1 < "$GITHUB_WORKSPACE/patches/coder-code-server/run.sh.patch"
+          bash -n run.sh
+          echo "Patch applies to current Coder registry source and resulting script parses."
+
+      - name: Validate vendored template module
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n templates/incus/modules/code-server/run.sh
+          grep -q 'Download first; never execute an empty response' templates/incus/modules/code-server/run.sh
+          grep -q 'source   = "./modules/code-server"' templates/incus/main.tf
+          echo "Vendored code-server module is wired into the Incus template."
+
+      - name: Exercise installer failure and success paths
+        run: bash templates/incus/modules/code-server/tests/test-installer-guard.sh
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+
+      - name: Validate Incus template and local module
+        working-directory: templates/incus
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
