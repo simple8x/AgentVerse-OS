@@ -81,12 +81,6 @@ variable "log_path" {
   default     = "/tmp/code-server.log"
 }
 
-variable "install_version" {
-  type        = string
-  description = "The version of code-server to install."
-  default     = ""
-}
-
 variable "share" {
   type    = string
   default = "owner"
@@ -184,7 +178,6 @@ resource "coder_script" "code-server" {
   display_name = "code-server"
   icon         = "/icon/code.svg"
   script = templatefile("${path.module}/run.sh", {
-    VERSION : var.install_version,
     EXTENSIONS : join(",", var.extensions),
     APP_NAME : var.display_name,
     PORT : var.port,
