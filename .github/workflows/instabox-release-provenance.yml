@@ -36,6 +36,11 @@ jobs:
             desktop/package-lock.json
             agents/ui/package-lock.json
 
+      - name: Install frontend dependencies
+        run: |
+          npm ci --prefix desktop
+          npm ci --prefix agents/ui
+
       - name: Install Rust toolchain and musl target
         run: |
           rustup toolchain install stable --profile minimal
