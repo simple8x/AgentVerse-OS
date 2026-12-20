@@ -109,7 +109,7 @@ if [ ! -f "$CODE_SERVER" ] || [ "${USE_CACHED}" != true ]; then
   fi
 
   # Download first; never execute an empty response after a failed curl.
-  INSTALLER_TMP="$(mktemp "${TMPDIR:-/tmp}/code-server-install.XXXXXX")"
+  INSTALLER_TMP="$(mktemp "$${TMPDIR:-/tmp}/code-server-install.XXXXXX")"
   if ! curl --fail --silent --show-error --location \
       --retry 2 --connect-timeout 10 --max-time 180 \
       --output "$INSTALLER_TMP" https://code-server.dev/install.sh; then
