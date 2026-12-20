@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
+ROOT="$(git rev-parse --show-toplevel)"
 MODULE="$ROOT/templates/incus/modules/code-server/run.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
