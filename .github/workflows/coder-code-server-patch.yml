@@ -24,8 +24,16 @@ jobs:
       - name: Check out AgentVerse-OS
         uses: actions/checkout@v4
 
-      - name: Fetch current Coder registry source
-        run: git clone --depth 1 https://github.com/coder/registry.git "$RUNNER_TEMP/coder-registry"
+      - name: Fetch pinned Coder registry source
+        env:
+          CODER_REGISTRY_COMMIT: 6abc6438e083d9f8b24ec3b933b862d51213a8fb
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/coder-registry"
+          git -C "$RUNNER_TEMP/coder-registry" remote add origin https://github.com/coder/registry.git
+          git -C "$RUNNER_TEMP/coder-registry" fetch --depth=1 origin "$CODER_REGISTRY_COMMIT"
+          git -C "$RUNNER_TEMP/coder-registry" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/coder-registry" rev-parse HEAD)" = "$CODER_REGISTRY_COMMIT"
 
       - name: Apply patch and validate shell syntax
         shell: bash
