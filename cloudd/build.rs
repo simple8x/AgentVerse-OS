@@ -6,40 +6,51 @@ fn main() {
         println!("cargo:rerun-if-changed={entry}");
     }
 
+    // A release build supplies this path explicitly. Its presence makes every
+    // embedded runtime component mandatory; ordinary developer builds and tests
+    // remain possible before those separately-built binaries exist.
+    println!("cargo:rerun-if-env-changed=CLOUDD_EMBEDDED_COMPONENT_MANIFEST");
+    let manifest_path = std::env::var_os("CLOUDD_EMBEDDED_COMPONENT_MANIFEST")
+        .map(std::path::PathBuf::from);
+    let require_components = manifest_path.is_some();
+
     let mut components = Vec::new();
     embed(
         "../agentd/target/release/cloudos-agentd",
         "cloudos-agentd",
+        require_components,
         &mut components,
     );
     embed(
         "../agentd/target/x86_64-unknown-linux-musl/release/cloudos-agentd",
         "cloudos-agentd-musl",
+        require_components,
         &mut components,
     );
     embed(
         "../agents/target/release/cloudos-agents",
         "cloudos-agents",
+        require_components,
         &mut components,
     );
 
-    let manifest = serde_json::to_vec_pretty(&components)
-        .expect("serialize embedded component manifest");
-    // The release driver and build script share an explicit manifest path.
-    // Do not infer Cargo's target directory from OUT_DIR: target-dir overrides,
-    // workspace configuration, and future Cargo layout changes must not split
-    // the producer and consumer paths.
-    println!("cargo:rerun-if-env-changed=CLOUDD_EMBEDDED_COMPONENT_MANIFEST");
-    let manifest_path = std::path::PathBuf::from(
-        std::env::var_os("CLOUDD_EMBEDDED_COMPONENT_MANIFEST")
-            .expect("CLOUDD_EMBEDDED_COMPONENT_MANIFEST must be set by scripts/release.sh"),
-    );
-    let parent = manifest_path
-        .parent()
-        .expect("embedded component manifest path must have a parent");
-    std::fs::create_dir_all(parent).expect("create embedded component manifest directory");
-    std::fs::write(&manifest_path, manifest).expect("write embedded component manifest");
-    println!("cargo:warning=embedded component manifest: {}", manifest_path.display());
+    if let Some(manifest_path) = manifest_path {
+        let manifest = serde_json::to_vec_pretty(&components)
+            .expect("serialize embedded component manifest");
+        // Do not infer Cargo's target directory from OUT_DIR: target-dir
+        // overrides and future Cargo layout changes must not split paths.
+        let parent = manifest_path
+            .parent()
+            .expect("embedded component manifest path must have a parent");
+        std::fs::create_dir_all(parent)
+            .expect("create embedded component manifest directory");
+        std::fs::write(&manifest_path, manifest)
+            .expect("write embedded component manifest");
+        println!(
+            "cargo:warning=embedded component manifest: {}",
+            manifest_path.display()
+        );
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -49,17 +60,37 @@ struct Component {
     size: u64,
 }
 
-fn embed(src: &str, name: &str, components: &mut Vec<Component>) {
+fn embed(
+    src: &str,
+    name: &str,
+    required: bool,
+    components: &mut Vec<Component>,
+) {
     use sha2::{Digest, Sha256};
 
     let src_path = std::path::Path::new(src);
     println!("cargo:rerun-if-changed={}", src_path.display());
-    let bytes = std::fs::read(src_path).unwrap_or_else(|error| {
-        panic!(
-            "required embedded component {name} missing at {}: {error}",
-            src_path.display()
-        )
-    });
+    let bytes = match std::fs::read(src_path) {
+        Ok(bytes) => bytes,
+        Err(error) if !required => {
+            println!(
+                "cargo:warning=optional embedded component {name} unavailable at {}: {error}",
+                src_path.display()
+            );
+            let destination = std::path::PathBuf::from(
+                std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"),
+            )
+            .join(name);
+            std::fs::write(destination, []).expect("write empty development component");
+            return;
+        }
+        Err(error) => {
+            panic!(
+                "required embedded component {name} missing at {}: {error}",
+                src_path.display()
+            );
+        }
+    };
     assert!(
         bytes.len() >= 64,
         "required embedded component {name} is empty or shorter than an ELF64 header"
