@@ -94,7 +94,7 @@ data "coder_parameter" "home_gb" {
   # Mutable since 2026-10-26: the home volume grows in place (Incus resizes the block volume and its ext4 online); the
   # core refuses a smaller value, because Incus cannot shrink a block volume — an immutable parameter made every build
   # after a manual resize fail ("Immutable parameter changed").
-  mutable      = true
+  mutable = true
   validation {
     min = 0
     max = 2000
@@ -202,20 +202,19 @@ resource "coder_agent" "main" {
   }
 }
 
-# VS Code Web (code-server) as a path-based coder_app — subdomain apps are not needed (no
-# wildcard)
+# VS Code Web: pinned module, using the persistent offline installation.
 module "code-server" {
-  source   = "registry.coder.com/coder/code-server/coder"
-  version  = "~> 1.0"
-  agent_id = coder_agent.main.id
-  folder   = "/home/coder"
-  # Agent extensions from Open VSX at every start: Claude Code and Codex (openai.chatgpt; sign-in with a ChatGPT subscription,
-  # the state in ~/.codex on the persistent home). What is installed is not re-downloaded — use_cached_extensions, code-server
-  # itself updates afterwards. Without internet from the workspace the install fails and the module does not bring code-server
-  # up. The capabilities environment (ANTHROPIC_BASE_URL and keys) the extensions take from the code-server process — see
-  # agent_runner below.
-  extensions            = ["anthropic.claude-code", "openai.chatgpt"]
-  use_cached_extensions = true
+  source                  = "registry.coder.com/coder/code-server/coder"
+  version                 = "1.6.0"
+  agent_id                = coder_agent.main.id
+  folder                  = "/home/coder"
+  install_version         = "4.151.0"
+  install_prefix          = "/home/coder/.local/opt/code-server"
+  extensions_dir          = "/home/coder/.local/share/code-server/extensions"
+  offline                 = true
+  use_cached              = false
+  extensions              = []
+  auto_install_extensions = false
 }
 
 # An alternative to installing via startup_script — the official modules (v5+, without Tasks):
@@ -234,6 +233,109 @@ locals {
   # makes the whole config map unknown at plan time (provider 1.2.0 + OpenTofu 1.12 → "Provider produced invalid plan",
   # the stand). So the key is always set, and an empty script is replaced with a no-op.
   init_b64 = base64encode(coalesce(coder_agent.main.init_script, "#!/bin/sh\nexit 0\n"))
+
+  code_server_provision = <<-EOT
+    #!/bin/bash
+    set -Eeuo pipefail
+    LOG=/var/log/code-server-bootstrap.log
+    exec >>"$LOG" 2>&1
+    PS4='+ $${BASH_SOURCE}:$${LINENO}: '
+    set -x
+    trap 'rc=$?; echo "BOOTSTRAP_ERROR rc=$rc line=$LINENO cmd=$BASH_COMMAND"; exit "$rc"' ERR
+
+    VERSION="4.151.0"
+    SHA256="91df6a8166151ff511b353a9e6b55eb07ac510c72f22d1ec2b6283e97a3bdd1a"
+    BASE="/home/coder/.local/opt"
+    PREFIX="$BASE/code-server"
+    EXT_DIR="/home/coder/.local/share/code-server/extensions"
+    BIN="$PREFIX/bin/code-server"
+    MARKER="$PREFIX/.release-sha256"
+
+    mkdir -p "$BASE" "$EXT_DIR"
+    chown -R coder:coder /home/coder
+
+    if [ ! -x "$BIN" ] || [ ! -f "$MARKER" ] ||
+       [ "$(cat "$MARKER")" != "$SHA256" ] ||
+       ! "$BIN" --version | awk -v version="$VERSION" 'NR == 1 { exit ($1 != version) }'; then
+      TMP="$(mktemp -d "$BASE/.code-server.XXXXXX")"
+      trap 'rm -rf "$TMP"' EXIT
+      ARCHIVE="$TMP/code-server.tar.gz"
+      URL="https://github.com/coder/code-server/releases/download/v$VERSION/code-server-$VERSION-linux-amd64.tar.gz"
+
+      curl -fL --retry 3 "$URL" -o "$ARCHIVE"
+      echo "$SHA256  $ARCHIVE" | sha256sum -c -
+      mkdir "$TMP/unpacked"
+      tar -xzf "$ARCHIVE" --strip-components=1 -C "$TMP/unpacked"
+      test -x "$TMP/unpacked/bin/code-server"
+      "$TMP/unpacked/bin/code-server" --version | awk -v version="$VERSION" 'NR == 1 { exit ($1 != version) }'
+      echo "$SHA256" > "$TMP/unpacked/.release-sha256"
+      rm -rf "$PREFIX"
+      mv "$TMP/unpacked" "$PREFIX"
+      chown -R coder:coder "$PREFIX"
+      rm -rf "$TMP"
+      trap - EXIT
+    fi
+
+    install_extension() {
+      ID="$1"
+      if ! runuser -u coder -- env HOME=/home/coder \
+        "$BIN" --extensions-dir "$EXT_DIR" --list-extensions |
+        grep -Fxiq "$ID"; then
+        runuser -u coder -- env HOME=/home/coder \
+          "$BIN" --extensions-dir "$EXT_DIR" --install-extension "$ID"
+      fi
+    }
+
+    install_extension "anthropic.claude-code"
+    install_extension "openai.chatgpt"
+    chown -R coder:coder "$PREFIX" "$EXT_DIR"
+  EOT
+
+  # Run the complete first-boot sequence in one fail-closed shell.
+  # The agent must not start unless code-server (and optional Docker) succeeded.
+  # Idempotent provisioning, executed by systemd on every workspace boot.
+  # Fail closed: coder-agent requires this service to complete successfully.
+  docker_provision = <<-EOT
+    if [ "${local.nesting}" = "true" ]; then
+      if ! command -v docker >/dev/null 2>&1; then
+        curl -fsSL https://get.docker.com | sh
+      fi
+      systemctl enable --now docker.service
+      usermod -aG docker coder
+    fi
+  EOT
+
+  workspace_bootstrap = <<-EOT
+    #!/bin/bash
+    set -Eeuo pipefail
+
+    LOG=/var/log/code-server-bootstrap.log
+    exec >>"$LOG" 2>&1
+    PS4='+ $${BASH_SOURCE}:$${LINENO}: '
+    set -x
+
+    chown -R coder:coder /home/coder
+
+    (
+    ${local.code_server_provision}
+    )
+
+    ${local.docker_provision}
+  EOT
+
+  bootstrap_unit = <<-EOT
+    [Unit]
+    Description=CloudOS workspace provisioning
+    Wants=network-online.target
+    After=network-online.target
+    Before=coder-agent.service
+
+    [Service]
+    Type=oneshot
+    ExecStart=/usr/local/sbin/cloudos-workspace-bootstrap.sh
+    RemainAfterExit=yes
+    TimeoutStartSec=0
+  EOT
 
   agent_runner = <<-EOT
     #!/bin/sh
@@ -257,7 +359,8 @@ locals {
   agent_unit = <<-EOT
     [Unit]
     Description=Coder agent
-    After=network-online.target${local.nesting ? " docker.service" : ""}
+    Requires=cloudos-workspace-bootstrap.service
+    After=network-online.target cloudos-workspace-bootstrap.service${local.nesting ? " docker.service" : ""}
     Wants=network-online.target
 
     [Service]
@@ -277,10 +380,11 @@ locals {
   })
 
   cloud_config = {
+    # Pinned code-server binary and extensions are installed before coder-agent starts.
     hostname = local.ws_name
     users = [{
       name        = "coder"
-      groups      = ["sudo"] # the docker group appears after Docker is installed in runcmd (usermod there too); it must not be listed in users
+      groups      = ["sudo"] # Docker group is added by workspace bootstrap when nesting is enabled.
       shell       = "/bin/bash"
       sudo        = ["ALL=(ALL) NOPASSWD:ALL"]
       lock_passwd = true
@@ -294,13 +398,13 @@ locals {
     write_files = [
       { path = "/etc/claude-code/managed-settings.json", permissions = "0644", content = local.managed_settings },
       { path = "/usr/local/sbin/coder-agent-run.sh", permissions = "0755", content = local.agent_runner },
+      { path = "/usr/local/sbin/cloudos-workspace-bootstrap.sh", permissions = "0755", content = local.workspace_bootstrap },
+      { path = "/etc/systemd/system/cloudos-workspace-bootstrap.service", permissions = "0644", content = local.bootstrap_unit },
       { path = "/etc/systemd/system/coder-agent.service", permissions = "0644", content = local.agent_unit },
     ]
-    runcmd = concat(
-      [["sh", "-c", "chown -R coder:coder /home/coder"]],
-      local.nesting ? [["sh", "-c", "curl -fsSL https://get.docker.com | sh"], ["sh", "-c", "usermod -aG docker coder"]] : [],
-      [["systemctl", "daemon-reload"], ["systemctl", "enable", "--now", "coder-agent.service"]]
-    )
+    runcmd = [
+      ["bash", "-lc", "systemctl daemon-reload && systemctl enable --now coder-agent.service"]
+    ]
   }
 
   cloud_init = "#cloud-config\n${jsonencode(local.cloud_config)}"

@@ -138,7 +138,12 @@ check "Running: ts_authurl пусто"                       contains "url=[]"
 fake_reset; fake_state Stopped
 run_case 'echo "state=$(ts_state)"'
 check "state=Stopped: ts_state → Stopped"               contains "state=Stopped"
-run_case 'PATH=/usr/bin:/bin; echo "state=$(ts_state) https=$(ts_https)"'
+NO_TS_BIN="$WORK/no-tailscale"
+mkdir -p "$NO_TS_BIN"
+ln -sf "$(command -v bash)" "$NO_TS_BIN/bash"
+ln -sf "$(command -v jq)" "$NO_TS_BIN/jq"
+CASE_ENV=("PATH=$NO_TS_BIN")
+run_case 'echo "state=$(ts_state) https=$(ts_https)"'
 check "tailscale недоступен: ts_json → {} → NoState/false, без падения" contains "state=NoState https=false"
 fi
 
