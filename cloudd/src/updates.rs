@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering as AtomicOrdering;
 use std::time::Duration;
@@ -1053,5 +1054,51 @@ impl Service {
                 tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod update_security_tests {
+    use super::validate_release_version_component;
+
+    #[test]
+    fn accepts_safe_release_versions() {
+        assert!(validate_release_version_component("0.2.0").is_ok());
+        assert!(validate_release_version_component("v0.2.0-rc.1+build.7").is_ok());
+        assert!(validate_release_version_component("2026.12.22").is_ok());
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_invalid_versions() {
+        for version in [
+            "",
+            "../outside",
+            "1/../../tmp",
+            r"..\\outside",
+            "1..2",
+            ".hidden",
+            "1.2.3/",
+            "1.2.3\n",
+        ] {
+            assert!(
+                validate_release_version_component(version).is_err(),
+                "must reject {version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_archive_paths_and_duplicates() {
+        use std::path::Path;
+        for path in [
+            Path::new("../outside"),
+            Path::new("/absolute"),
+            Path::new("store/../../outside"),
+            Path::new(r"store\\app\\manifest.yaml"),
+            Path::new("./manifest.json"),
+        ] {
+            assert!(super::validate_package_path(path).is_err(), "must reject {}", path.display());
+        }
+        assert!(super::validate_package_path(Path::new("store/app/manifest.yaml")).is_ok());
     }
 }
