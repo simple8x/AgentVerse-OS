@@ -288,7 +288,7 @@ pub fn router(svc: Service) -> Router {
         .route("/updates/check", post(updates_check))
         .route("/updates/channel", axum::routing::put(updates_channel))
         .route("/updates/download", post(updates_download))
-        .route("/updates/upload", post(updates_upload))
+        .route("/updates/upload", post(updates_upload).layer(axum::extract::DefaultBodyLimit::max(crate::updates::MAX_UPDATE_PACKAGE_SIZE as usize)))
         .route("/updates/apply", post(updates_apply))
         .route("/updates/rollback", post(updates_rollback))
         .route("/updates/packages/{file}", delete(updates_package_delete))
