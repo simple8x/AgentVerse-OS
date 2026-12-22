@@ -184,7 +184,7 @@ pub fn validate_release_version_component(version: &str) -> Result<()> {
         || value.contains("..")
         || value.ends_with('.')
         || !bytes.iter().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'-' | b'_')
+            b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'-' | b'+' | b'_')
         })
     {
         bail!("invalid release version: {version}");
