@@ -55,6 +55,9 @@ jobs:
           sha256sum dist/agentverse-os-*-x86_64.tar.gz | tee dist/SHA256SUMS
           tar -tzf dist/agentverse-os-*-x86_64.tar.gz >/dev/null
 
+      - name: Run cloudd unit tests
+        run: cargo test --manifest-path cloudd/Cargo.toml --release
+
       - name: Generate GitHub artifact attestation
         uses: actions/attest@v4
         with:
