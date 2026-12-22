@@ -26,6 +26,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn build_id() -> &'static str { option_env!("CLOUDD_BUILD").unwrap_or("dev") }
 pub const ARCH: &str = std::env::consts::ARCH;
 pub const PACKAGE_NAME: &str = "agentverse-os";
+/// Maximum compressed update package size.
+pub const MAX_UPDATE_PACKAGE_SIZE: u64 = 100 * 1024 * 1024;
+const MAX_CHANNEL_MANIFEST_SIZE: u64 = 64 * 1024;
+const MAX_PACKAGE_ENTRIES: usize = 2048;
+const MAX_PACKAGE_EXPANDED_SIZE: u64 = 300 * 1024 * 1024;
+const MAX_PACKAGE_MANIFEST_SIZE: u64 = 64 * 1024;
+const MAX_PACKAGE_BINARY_SIZE: u64 = 150 * 1024 * 1024;
 
 const CHANNEL_KEY: &str = "update.channel";
 const CHECK_KEY: &str = "update.check";
@@ -167,11 +174,48 @@ pub fn version_cmp(a: &str, b: &str) -> Ordering {
     match (ap, bp) { (None, None) => Ordering::Equal, (Some(_), None) => Ordering::Less, (None, Some(_)) => Ordering::Greater, (Some(x), Some(y)) => x.cmp(&y) }
 }
 
+/// Ensure a release version is safe to use as one filename/path component.
+pub fn validate_release_version_component(version: &str) -> Result<()> {
+    let value = version.strip_prefix('v').unwrap_or(version);
+    let bytes = value.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 64
+        || !bytes[0].is_ascii_digit()
+        || value.contains("..")
+        || value.ends_with('.')
+        || !bytes.iter().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'-' | b'_')
+        })
+    {
+        bail!("invalid release version: {version}");
+    }
+    Ok(())
+}
+
+/// Read an HTTP response without allowing an unbounded body.
+async fn read_response_limited(mut response: reqwest::Response, max_size: u64) -> Result<Vec<u8>> {
+    if response.content_length().is_some_and(|n| n > max_size) {
+        bail!("HTTP response exceeds the {max_size}-byte limit");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        let next_size = (body.len() as u64)
+            .checked_add(chunk.len() as u64)
+            .context("HTTP response size overflow")?;
+        if next_size > max_size {
+            bail!("HTTP response exceeds the {max_size}-byte limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// Channel manifest (stable.json): `{ version, published?, notes?, assets: { "<arch>-unknown-linux-gnu" | "<arch>": { url, sha256?, size? } }
 /// }`.
 pub fn parse_channel(json: &str, arch: &str) -> Result<ReleaseInfo> {
     let v: serde_json::Value = serde_json::from_str(json).context("манифест канала: не JSON")?;
     let version = v.get("version").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).context("манифест канала: нет version")?.to_string();
+    validate_release_version_component(&version)?;
     let assets = v.get("assets").and_then(|a| a.as_object());
     let asset = assets.and_then(|a| a.get(&format!("{arch}-unknown-linux-gnu")).or_else(|| a.get(arch)));
     let s = |o: Option<&serde_json::Value>, k: &str| o.and_then(|x| x.get(k)).and_then(|x| x.as_str()).map(String::from);
@@ -277,45 +321,148 @@ pub fn inspect_cached(path: &Path) -> Result<Inspected> {
     Ok(v)
 }
 
+fn validate_package_path(path: &Path) -> Result<()> {
+    use std::path::Component;
+    let raw = path.to_string_lossy();
+    if raw.is_empty() || raw.contains('\\') || raw.starts_with('/') {
+        bail!("недопустимый путь в пакете");
+    }
+    let mut count = 0usize;
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => count += 1,
+            _ => bail!("недопустимый путь в пакете: {}", raw),
+        }
+    }
+    if count == 0 {
+        bail!("пустой путь в пакете");
+    }
+    Ok(())
+}
+
 pub fn inspect_package(path: &Path) -> Result<(PackageManifest, Vec<String>, u64, String)> {
     use sha2::{Digest, Sha256};
-    let bytes = std::fs::read(path).with_context(|| format!("чтение {}", path.display()))?;
-    let size = bytes.len() as u64;
-    let file_sha = sha256_hex(&bytes);
-    let gz = flate2::read::GzDecoder::new(std::io::Cursor::new(&bytes));
+
+    let size = std::fs::metadata(path)
+        .with_context(|| format!("чтение {}", path.display()))?
+        .len();
+    if size == 0 || size > MAX_UPDATE_PACKAGE_SIZE {
+        bail!(
+            "размер пакета должен быть от 1 байта до {} MiB",
+            MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024)
+        );
+    }
+
+    let mut file = std::fs::File::open(path)?;
+    let mut file_hasher = Sha256::new();
+    std::io::copy(&mut file, &mut file_hasher)?;
+    let file_sha = format!("{:x}", file_hasher.finalize());
+
+    let f = std::fs::File::open(path)?;
+    let gz = flate2::read::GzDecoder::new(f);
     let mut ar = tar::Archive::new(gz);
     let mut manifest: Option<PackageManifest> = None;
     let mut bin_sha: Option<String> = None;
     let mut apps = vec![];
-    for e in ar.entries().context("пакет не читается как tar.gz")? {
-        let mut e = e.context("пакет повреждён или это не tar.gz")?;
-        let p = e.path()?.to_path_buf();
-        let rel = p.strip_prefix("./").unwrap_or(&p).to_path_buf();
-        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    let mut seen = HashSet::new();
+    let mut entry_count = 0usize;
+    let mut expanded_size = 0u64;
+
+    for mut entry in ar.entries().context("пакет не читается как tar.gz")? {
+        let mut entry = entry.context("пакет повреждён или это не tar.gz")?;
+        entry_count += 1;
+        if entry_count > MAX_PACKAGE_ENTRIES {
+            bail!("в пакете слишком много файлов");
+        }
+
+        let path = entry.path()?.into_owned();
+        validate_package_path(&path)?;
+        if !seen.insert(path.clone()) {
+            bail!("повторяющийся путь в пакете: {}", path.display());
+        }
+
+        let kind = entry.header().entry_type();
+        if !kind.is_file() && !kind.is_dir() {
+            bail!("недопустимый тип записи в пакете: {}", path.display());
+        }
+
+        let entry_size = entry.size();
+        expanded_size = expanded_size
+            .checked_add(entry_size)
+            .context("переполнение размера пакета")?;
+        if expanded_size > MAX_PACKAGE_EXPANDED_SIZE {
+            bail!(
+                "распакованный пакет превышает лимит {} MiB",
+                MAX_PACKAGE_EXPANDED_SIZE / (1024 * 1024)
+            );
+        }
+
+        if kind.is_dir() {
+            if entry_size != 0 {
+                bail!("каталог с ненулевым размером: {}", path.display());
+            }
+            continue;
+        }
+
+        let parts: Vec<String> = path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect();
+
         match parts.as_slice() {
             [m] if m == "manifest.json" => {
-                let mut s = String::new();
-                std::io::Read::read_to_string(&mut e, &mut s)?;
-                manifest = Some(serde_json::from_str(&s).context("manifest.json пакета")?);
+                if entry_size > MAX_PACKAGE_MANIFEST_SIZE {
+                    bail!("manifest.json слишком велик");
+                }
+                let mut bytes = Vec::with_capacity(entry_size as usize);
+                std::io::Read::take(&mut entry, MAX_PACKAGE_MANIFEST_SIZE + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() as u64 != entry_size {
+                    bail!("неполный manifest.json");
+                }
+                manifest = Some(serde_json::from_slice(&bytes).context("manifest.json пакета")?);
             }
             [b] if b == "cloudd" => {
+                if entry_size == 0 || entry_size > MAX_PACKAGE_BINARY_SIZE {
+                    bail!("недопустимый размер бинаря cloudd");
+                }
                 let mut h = Sha256::new();
-                std::io::copy(&mut e, &mut h)?;
+                let copied = std::io::copy(&mut entry, &mut h)?;
+                if copied != entry_size {
+                    bail!("неполный бинарь cloudd");
+                }
                 bin_sha = Some(format!("{:x}", h.finalize()));
             }
-            [s, app, f] if s == "store" && f == "manifest.yaml" => apps.push(app.clone()),
-            _ => {}
+            [store, app, file] if store == "store" && file == "manifest.yaml" => {
+                if app.is_empty() || app == "." || app == ".." {
+                    bail!("недопустимое имя приложения в пакете");
+                }
+                apps.push(app.clone());
+                std::io::copy(&mut entry, &mut std::io::sink())?;
+            }
+            _ => {
+                std::io::copy(&mut entry, &mut std::io::sink())?;
+            }
         }
     }
+
     let m = manifest.context("в пакете нет manifest.json")?;
-    if m.name != PACKAGE_NAME { bail!("пакет {} — не {PACKAGE_NAME}", m.name) }
+    validate_release_version_component(&m.version)?;
+    if m.name != PACKAGE_NAME {
+        bail!("пакет {} — не {PACKAGE_NAME}", m.name);
+    }
     let b = bin_sha.context("в пакете нет бинаря cloudd")?;
-    if b != m.cloudd_sha256.to_lowercase() { bail!("sha256 бинаря не совпадает с manifest.json: пакет повреждён") }
+    if b != m.cloudd_sha256.to_lowercase() {
+        bail!("sha256 бинаря не совпадает с manifest.json: пакет повреждён");
+    }
     apps.sort();
+    apps.dedup();
     Ok((m, apps, size, file_sha))
 }
 
 fn extract_package(path: &Path, dest: &Path) -> Result<()> {
+    // Validate every path and entry type before allowing tar to write anything.
+    inspect_package(path)?;
     let f = std::fs::File::open(path)?;
     let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(f));
     ar.unpack(dest).with_context(|| format!("распаковка в {}", dest.display()))?;
@@ -475,7 +622,16 @@ impl Service {
         let Some(url) = self.channel_url() else { bail!("канал обновлений не настроен: укажите адрес манифеста (stable.json) или загрузите пакет обновления") };
         let res: Result<ReleaseInfo> = async {
             let c = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
-            let txt = c.get(&url).header("User-Agent", format!("cloudd/{VERSION}")).send().await.context("запрос к каналу")?.error_for_status().context("канал ответил ошибкой")?.text().await?;
+            let response = c
+                .get(&url)
+                .header("User-Agent", format!("cloudd/{VERSION}"))
+                .send()
+                .await
+                .context("запрос к каналу")?
+                .error_for_status()
+                .context("канал ответил ошибкой")?;
+            let bytes = read_response_limited(response, MAX_CHANNEL_MANIFEST_SIZE).await?;
+            let txt = String::from_utf8(bytes).context("манифест канала не является UTF-8")?;
             parse_channel(&txt, ARCH)
         }.await;
         let rec = match &res {
@@ -497,21 +653,90 @@ impl Service {
         let info = self.check_system_update().await?;
         let latest = info.latest.context("канал не сообщил версию")?;
         let url = latest.url.context("в манифесте канала нет ссылки на пакет для этой архитектуры")?;
+        validate_release_version_component(&latest.version)?;
+
         let dir = self.updates_dir();
         std::fs::create_dir_all(&dir)?;
         let file = format!("{PACKAGE_NAME}-{}-{ARCH}.tar.gz", latest.version);
         let tmp = dir.join(format!("{file}.part"));
+        let package_path = dir.join(&file);
         let c = reqwest::Client::builder().timeout(Duration::from_secs(600)).build()?;
-        let bytes = c.get(&url).header("User-Agent", format!("cloudd/{VERSION}")).send().await.context("скачивание пакета")?.error_for_status()?.bytes().await?;
-        if let Some(want) = &latest.sha256 {
-            let got = sha256_hex(&bytes);
-            if &got != want { bail!("sha256 скачанного пакета не совпадает с манифестом канала") }
+        let mut response = c
+            .get(&url)
+            .header("User-Agent", format!("cloudd/{VERSION}"))
+            .send()
+            .await
+            .context("скачивание пакета")?
+            .error_for_status()?;
+
+        if response.content_length().is_some_and(|n| n > MAX_UPDATE_PACKAGE_SIZE) {
+            bail!("download exceeds the {} MiB limit", MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024));
         }
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, dir.join(&file))?;
-        self.store.event("update", "system", &format!("скачан пакет {file} ({} МБ)", bytes.len() / 1_048_576))?;
+
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        let mut downloaded = 0u64;
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+
+        let download_result: Result<()> = async {
+            while let Some(chunk) = response.chunk().await? {
+                downloaded = downloaded
+                    .checked_add(chunk.len() as u64)
+                    .context("download size overflow")?;
+                if downloaded > MAX_UPDATE_PACKAGE_SIZE {
+                    bail!("download exceeds the {} MiB limit", MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024));
+                }
+                hasher.update(&chunk);
+                output.write_all(&chunk)?;
+            }
+            output.flush()?;
+            Ok(())
+        }
+        .await;
+
+        drop(output);
+        if let Err(error) = download_result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
+
+        let got = format!("{:x}", hasher.finalize());
+        if let Some(want) = &latest.sha256 {
+            if !got.eq_ignore_ascii_case(want.trim()) {
+                let _ = std::fs::remove_file(&tmp);
+                bail!("sha256 скачанного пакета не совпадает с манифестом канала");
+            }
+        }
+        if latest.size.is_some_and(|expected| expected != downloaded) {
+            let _ = std::fs::remove_file(&tmp);
+            bail!("размер скачанного пакета не совпадает с манифестом канала");
+        }
+        if downloaded == 0 {
+            let _ = std::fs::remove_file(&tmp);
+            bail!("downloaded update package is empty");
+        }
+        if let Err(error) = std::fs::rename(&tmp, &package_path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error).context("rename downloaded update package");
+        }
+        if let Err(error) = self.store.event(
+            "update",
+            "system",
+            &format!("скачан пакет {file} ({} МБ)", downloaded / 1_048_576),
+        ) {
+            tracing::warn!("не удалось записать событие загрузки пакета {file}: {error:#}");
+        }
         let me = self.clone();
-        tokio::task::spawn_blocking(move || { me.prune_packages(); me.package_info(&file) }).await.context("package_info")?
+        tokio::task::spawn_blocking(move || {
+            me.prune_packages();
+            me.package_info(&file)
+        })
+        .await
+        .context("package_info")?
     }
 
     fn package_info(&self, file: &str) -> Result<PackageInfo> {
@@ -521,6 +746,12 @@ impl Service {
     /// A package uploaded through Desktop: save and verify; a broken one is
     /// deleted.
     pub fn upload_update(&self, name: &str, bytes: &[u8]) -> Result<PackageInfo> {
+        if bytes.len() as u64 > MAX_UPDATE_PACKAGE_SIZE {
+            bail!(
+                "gói cập nhật vượt giới hạn {} MiB",
+                MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024)
+            );
+        }
         let dir = self.updates_dir();
         std::fs::create_dir_all(&dir)?;
         let base: String = Path::new(name).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
