@@ -39,7 +39,8 @@ if [[ $BUILD -eq 1 ]]; then
   # cloudd
   (cd "$ROOT/agents/ui" && npm run build >/tmp/agents-ui-build.log 2>&1 || { tail -20 /tmp/agents-ui-build.log; echo "сборка agents/ui не удалась"; exit 1; }) && echo "agents/ui собран" || exit 1
   (cd "$ROOT/agents" && CARGO_TARGET_DIR="$ROOT/agents/target" cargo build --release >/tmp/agents-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agents-build.log; echo "сборка cloudos-agents не удалась"; exit 1; }) && echo "cloudos-agents собран" || exit 1
-  (cd "$ROOT/cloudd" && CARGO_TARGET_DIR="$ROOT/cloudd/target" CLOUDD_BUILD="$BUILD_ID" cargo build --release >/tmp/cloudd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/cloudd-build.log; echo "сборка cloudd не удалась"; exit 1; }) && echo "cloudd собран ($BUILD_ID)" || exit 1
+  EMBED_META="$ROOT/cloudd/target/release/embedded-components.json"
+  (cd "$ROOT/cloudd" && CARGO_TARGET_DIR="$ROOT/cloudd/target" CLOUDD_BUILD="$BUILD_ID" CLOUDD_EMBEDDED_COMPONENT_MANIFEST="$EMBED_META" cargo build --release >/tmp/cloudd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/cloudd-build.log; echo "сборка cloudd не удалась"; exit 1; }) && echo "cloudd собран ($BUILD_ID)" || exit 1
 fi
 # For fresh builds, build.rs emitted this manifest from the bytes it wrote to OUT_DIR.
 if [[ $BUILD -eq 1 ]]; then
