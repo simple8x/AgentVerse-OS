@@ -324,19 +324,26 @@ pub fn inspect_cached(path: &Path) -> Result<Inspected> {
 
 fn validate_package_path(path: &Path) -> Result<()> {
     use std::path::Component;
+
     let raw = path.to_string_lossy();
-    if raw.is_empty() || raw.contains('\\') || raw.starts_with('/') {
+    if raw.is_empty() || raw.len() > 4096 || raw.contains('\\') || raw.starts_with('/') {
         bail!("недопустимый путь в пакете");
     }
-    let mut count = 0usize;
-    for component in path.components() {
-        match component {
-            Component::Normal(_) => count += 1,
-            _ => bail!("недопустимый путь в пакете: {}", raw),
-        }
+    // Path::components() normalizes away some "." components, so inspect the
+    // archive spelling as well as the parsed components.
+    let without_trailing_slashes = raw.trim_end_matches('/');
+    if without_trailing_slashes.is_empty()
+        || without_trailing_slashes
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        bail!("недопустимый путь в пакете: {}", raw);
     }
-    if count == 0 {
-        bail!("пустой путь в пакете");
+
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            bail!("недопустимый путь в пакете: {}", raw);
+        }
     }
     Ok(())
 }
