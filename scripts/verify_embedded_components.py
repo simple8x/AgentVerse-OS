@@ -15,11 +15,11 @@ import sys
 from typing import Any
 
 EXPECTED = {
-    "cloudos-agentd": Path("agentd/target/release/cloudos-agentd"),
+    "cloudos-agentd": Path(".build/target/release/cloudos-agentd"),
     "cloudos-agentd-musl": Path(
         "agentd/target/x86_64-unknown-linux-musl/release/cloudos-agentd"
     ),
-    "cloudos-agents": Path("agents/target/release/cloudos-agents"),
+    "cloudos-agents": Path(".build/target/release/cloudos-agents"),
 }
 HEX = set("0123456789abcdef")
 
