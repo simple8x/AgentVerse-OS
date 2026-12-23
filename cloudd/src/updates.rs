@@ -30,7 +30,7 @@ pub const PACKAGE_NAME: &str = "agentverse-os";
 /// Maximum compressed update package size.
 pub const MAX_UPDATE_PACKAGE_SIZE: u64 = 100 * 1024 * 1024;
 const MAX_CHANNEL_MANIFEST_SIZE: u64 = 64 * 1024;
-const MAX_PACKAGE_ENTRIES: usize = 2048;
+const MAX_PACKAGE_ENTRIES: usize = 2000;
 const MAX_PACKAGE_EXPANDED_SIZE: u64 = 300 * 1024 * 1024;
 const MAX_PACKAGE_MANIFEST_SIZE: u64 = 64 * 1024;
 const MAX_PACKAGE_BINARY_SIZE: u64 = 150 * 1024 * 1024;
@@ -298,6 +298,24 @@ fn sha256_hex(bytes: &[u8]) -> String {
 pub const KEEP_PACKAGES: usize = 5;
 
 type Inspected = (PackageManifest, Vec<String>, u64, String);
+
+/// Remove a temporary file on every return path unless it has been renamed.
+struct RemoveFileOnDrop(PathBuf);
+
+impl Drop for RemoveFileOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Remove an update staging directory on every return path.
+struct RemoveDirOnDrop(PathBuf);
+
+impl Drop for RemoveDirOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 /// Inspected packages by path, valid while the size and the modification time are the same
 static PKG_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, Inspected)>>> = std::sync::LazyLock::new(Default::default);
 
@@ -663,12 +681,35 @@ impl Service {
         let url = latest.url.context("в манифесте канала нет ссылки на пакет для этой архитектуры")?;
         validate_release_version_component(&latest.version)?;
 
+        // Old channel manifests remain readable, but downloading a release is
+        // fail-closed: the package must carry a well-formed SHA-256 digest.
+        let expected_sha = latest
+            .sha256
+            .as_deref()
+            .context("в манифесте канала нет обязательного sha256 пакета")?;
+        if expected_sha.len() != 64 || !expected_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("в манифесте канала указан недопустимый sha256 пакета");
+        }
+        if latest.size.is_some_and(|size| size == 0 || size > MAX_UPDATE_PACKAGE_SIZE) {
+            bail!(
+                "размер пакета в манифесте должен быть от 1 байта до {} MiB",
+                MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024)
+            );
+        }
+
         let dir = self.updates_dir();
         std::fs::create_dir_all(&dir)?;
         let file = format!("{PACKAGE_NAME}-{}-{ARCH}.tar.gz", latest.version);
-        let tmp = dir.join(format!("{file}.part"));
         let package_path = dir.join(&file);
-        let c = reqwest::Client::builder().timeout(Duration::from_secs(600)).build()?;
+        let tmp = dir.join(format!(
+            ".{file}.{}.part",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _tmp_cleanup = RemoveFileOnDrop(tmp.clone());
+
+        let c = reqwest::Client::builder()
+            .timeout(Duration::from_secs(600))
+            .build()?;
         let mut response = c
             .get(&url)
             .header("User-Agent", format!("cloudd/{VERSION}"))
@@ -677,8 +718,14 @@ impl Service {
             .context("скачивание пакета")?
             .error_for_status()?;
 
-        if response.content_length().is_some_and(|n| n > MAX_UPDATE_PACKAGE_SIZE) {
-            bail!("download exceeds the {} MiB limit", MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024));
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_UPDATE_PACKAGE_SIZE)
+        {
+            bail!(
+                "download exceeds the {} MiB limit",
+                MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024)
+            );
         }
 
         use sha2::{Digest, Sha256};
@@ -686,8 +733,7 @@ impl Service {
         let mut downloaded = 0u64;
         let mut output = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(&tmp)?;
 
         let download_result: Result<()> = async {
@@ -696,7 +742,10 @@ impl Service {
                     .checked_add(chunk.len() as u64)
                     .context("download size overflow")?;
                 if downloaded > MAX_UPDATE_PACKAGE_SIZE {
-                    bail!("download exceeds the {} MiB limit", MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024));
+                    bail!(
+                        "download exceeds the {} MiB limit",
+                        MAX_UPDATE_PACKAGE_SIZE / (1024 * 1024)
+                    );
                 }
                 hasher.update(&chunk);
                 output.write_all(&chunk)?;
@@ -707,30 +756,29 @@ impl Service {
         .await;
 
         drop(output);
-        if let Err(error) = download_result {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(error);
-        }
+        download_result?;
 
         let got = format!("{:x}", hasher.finalize());
-        if let Some(want) = &latest.sha256 {
-            if !got.eq_ignore_ascii_case(want.trim()) {
-                let _ = std::fs::remove_file(&tmp);
-                bail!("sha256 скачанного пакета не совпадает с манифестом канала");
-            }
+        if !got.eq_ignore_ascii_case(expected_sha.trim()) {
+            bail!("sha256 скачанного пакета не совпадает с манифестом канала");
         }
         if latest.size.is_some_and(|expected| expected != downloaded) {
-            let _ = std::fs::remove_file(&tmp);
             bail!("размер скачанного пакета не совпадает с манифестом канала");
         }
         if downloaded == 0 {
-            let _ = std::fs::remove_file(&tmp);
             bail!("downloaded update package is empty");
         }
-        if let Err(error) = std::fs::rename(&tmp, &package_path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(error).context("rename downloaded update package");
-        }
+
+        // Inspect the archive before publishing it into updates/. This work is
+        // bounded and runs off the async executor.
+        let inspect_path = tmp.clone();
+        let inspected = tokio::task::spawn_blocking(move || inspect_package(&inspect_path))
+            .await
+            .context("inspect downloaded package")?;
+        inspected?;
+
+        std::fs::rename(&tmp, &package_path)
+            .with_context(|| format!("rename downloaded update package to {}", package_path.display()))?;
         if let Err(error) = self.store.event(
             "update",
             "system",
@@ -738,13 +786,20 @@ impl Service {
         ) {
             tracing::warn!("не удалось записать событие загрузки пакета {file}: {error:#}");
         }
+
         let me = self.clone();
-        tokio::task::spawn_blocking(move || {
+        let package_path_for_cleanup = package_path.clone();
+        let result = tokio::task::spawn_blocking(move || {
             me.prune_packages();
             me.package_info(&file)
         })
         .await
-        .context("package_info")?
+        .context("package_info")?;
+        if result.is_err() {
+            let _ = std::fs::remove_file(&package_path_for_cleanup);
+            PKG_CACHE.lock().unwrap().remove(&package_path_for_cleanup);
+        }
+        result
     }
 
     fn package_info(&self, file: &str) -> Result<PackageInfo> {
@@ -798,6 +853,7 @@ impl Service {
         let stage = dir.join(format!("stage-{}", pm.version));
         let _ = std::fs::remove_dir_all(&stage);
         std::fs::create_dir_all(&stage)?;
+        let _stage_cleanup = RemoveDirOnDrop(stage.clone());
         extract_package(&path, &stage)?;
         let new_bin = stage.join("cloudd");
         std::fs::set_permissions(&new_bin, std::fs::Permissions::from_mode(0o755))?;
@@ -808,11 +864,11 @@ impl Service {
         let bin = self_binary_path();
         let prev = PathBuf::from(format!("{}.prev", bin.display()));
         let tmp = PathBuf::from(format!("{}.new", bin.display()));
+        let _tmp_cleanup = RemoveFileOnDrop(tmp.clone());
         if bin.exists() { std::fs::copy(&bin, &prev).with_context(|| format!("копия текущего бинаря в {}", prev.display()))?; }
         std::fs::copy(&new_bin, &tmp)?;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         std::fs::rename(&tmp, &bin).with_context(|| format!("замена {}", bin.display()))?;
-        let _ = std::fs::remove_dir_all(&stage);
         self.store.put_kv(APPLIED_KEY, &json!({ "from": VERSION, "to": pm.version, "build": pm.build, "at": store::now(), "package": file, "pending": true, "store_apps": store_apps }))?;
         self.store.event("update", "system", &format!("установлен пакет {} ({reported}), манифестов Store обновлено: {store_apps}; перезапуск cloudd, автооткат, если ядро не ответит за 45 с", pm.version))?;
         self.schedule_restart(true)?;
