@@ -54,7 +54,7 @@ if [[ $BUILD -eq 1 ]]; then
     --components "$EMBED_META" \
     --output "$BUILD_TARGET/release/cloudd.embedded-components.json"
 fi
-[[ -x "$BUILD_TARGET/release/cloudd" ]] || { echo "нет cloudd/target/release/cloudd"; exit 1; }
+[[ -x "$BUILD_TARGET/release/cloudd" ]] || { echo "нет $BUILD_TARGET/release/cloudd"; exit 1; }
 SIDECAR="$BUILD_TARGET/release/cloudd.embedded-components.json"
 python3 "$ROOT/scripts/verify_embedded_components.py" verify \
   --root "$ROOT" \
