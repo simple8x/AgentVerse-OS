@@ -28,7 +28,7 @@ jobs:
       - name: Install system build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libssl-dev libsqlite3-dev libudev-dev protobuf-compiler libclang-dev cmake musl-tools rsync
+          sudo apt-get install -y build-essential pkg-config libssl-dev libsqlite3-dev libudev-dev protobuf-compiler libclang-dev cmake musl-tools rsync jq
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -57,6 +57,20 @@ jobs:
           test -s dist/agentverse-os-*-x86_64.tar.gz
           sha256sum dist/agentverse-os-*-x86_64.tar.gz | tee dist/SHA256SUMS
           tar -tzf dist/agentverse-os-*-x86_64.tar.gz >/dev/null
+
+      - name: Run repository regression tests
+        run: |
+          python3 -m py_compile scripts/verify_embedded_components.py scripts/tests/test_verify_embedded_components.py
+          python3 -m unittest discover -s scripts/tests -v
+          bash -n bootstrap/install.sh tests/shell/incus_bootstrap_test.sh tests/shell/install_functions_test.sh
+          bash tests/shell/incus_bootstrap_test.sh
+          bash tests/shell/install_functions_test.sh
+
+      - name: Run agentd unit tests
+        run: cargo test --manifest-path agentd/Cargo.toml --release
+
+      - name: Run agents unit tests
+        run: cargo test --manifest-path agents/Cargo.toml --release
 
       - name: Run cloudd unit tests
         run: cargo test --manifest-path cloudd/Cargo.toml --release
