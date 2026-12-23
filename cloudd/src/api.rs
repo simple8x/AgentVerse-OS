@@ -68,21 +68,52 @@ pub const INTERNAL_KEY_HEADER: &str = "x-cloudos-internal";
 
 /// The key of the internal routes: read from its file, made at the first start (64 hex characters, mode 0600).
 pub fn internal_token(path: &std::path::Path) -> anyhow::Result<String> {
-    if let Ok(t) = std::fs::read_to_string(path) { let t = t.trim().to_string(); if t.len() >= 32 { return Ok(t); } }
-    use rand::RngCore;
-    let mut b = [0u8; 32]; rand::rng().fill_bytes(&mut b);
-    let t: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
-    let tmp = path.with_extension("token.new");
-    {
-        use std::io::Write;
-        let mut f = std::fs::OpenOptions::new().create(true).truncate(true).write(true).open(&tmp)?;
-        #[cfg(unix)]
-        { use std::os::unix::fs::PermissionsExt; f.set_permissions(std::fs::Permissions::from_mode(0o600))?; }
-        f.write_all(t.as_bytes())?;
+    if let Ok(token) = std::fs::read_to_string(path) {
+        let token = token.trim().to_string();
+        if token.len() >= 32 {
+            return Ok(token);
+        }
     }
-    std::fs::rename(&tmp, path)?;
-    Ok(t)
+
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("internal-token");
+    let temporary = path.with_file_name(format!(
+        "{file_name}.{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
+
+    let write_result = (|| -> anyhow::Result<()> {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(token.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(token)
 }
 /// Comparison that takes the same time whatever the place of the first difference.
 fn same_key(a: &str, b: &str) -> bool { a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0 }
