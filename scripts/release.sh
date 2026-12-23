@@ -36,7 +36,7 @@ if [[ $BUILD -eq 1 ]]; then
   # the package.
   (cd "$ROOT/agentd" && cargo build --release >/tmp/agentd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agentd-build.log; echo "сборка agentd не удалась"; exit 1; }) && echo "agentd собран" || exit 1
   # the static build for owner's servers (ADR-008): any x86_64 Linux regardless of its glibc; `rustup target add x86_64-unknown-linux-musl` once
-  (cd "$ROOT/agentd" && CARGO_TARGET_DIR="$ROOT/agentd/target" cargo build --release --target x86_64-unknown-linux-musl >/tmp/agentd-musl-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agentd-musl-build.log; echo "сборка agentd под musl не удалась (rustup target add x86_64-unknown-linux-musl?)"; exit 1; }) && echo "agentd (musl) собран"
+  (cd "$ROOT/agentd" && cargo build --release --target x86_64-unknown-linux-musl >/tmp/agentd-musl-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agentd-musl-build.log; echo "сборка agentd под musl не удалась (rustup target add x86_64-unknown-linux-musl?)"; exit 1; }) && echo "agentd (musl) собран"
   # the "Agents" service (ADR-006, stage 2): the agents/ui web app → embedded into cloudos-agents → embedded into
   # cloudd
   (cd "$ROOT/agents/ui" && npm run build >/tmp/agents-ui-build.log 2>&1 || { tail -20 /tmp/agents-ui-build.log; echo "сборка agents/ui не удалась"; exit 1; }) && echo "agents/ui собран" || exit 1
@@ -46,7 +46,7 @@ if [[ $BUILD -eq 1 ]]; then
 fi
 # For fresh builds, build.rs emitted this manifest from the bytes it wrote to OUT_DIR.
 if [[ $BUILD -eq 1 ]]; then
-  EMBED_META="$ROOT/cloudd/target/release/embedded-components.json"
+  EMBED_META="$BUILD_TARGET/release/embedded-components.json"
   [[ -s "$EMBED_META" ]] || { echo "BLOCKED: missing build.rs component manifest: $EMBED_META"; exit 1; }
   python3 "$ROOT/scripts/verify_embedded_components.py" write-sidecar \
     --root "$ROOT" \
@@ -54,14 +54,14 @@ if [[ $BUILD -eq 1 ]]; then
     --components "$EMBED_META" \
     --output "$BUILD_TARGET/release/cloudd.embedded-components.json"
 fi
-[[ -x "$ROOT/cloudd/target/release/cloudd" ]] || { echo "нет cloudd/target/release/cloudd"; exit 1; }
-SIDECAR="$ROOT/cloudd/target/release/cloudd.embedded-components.json"
+[[ -x "$BUILD_TARGET/release/cloudd" ]] || { echo "нет cloudd/target/release/cloudd"; exit 1; }
+SIDECAR="$BUILD_TARGET/release/cloudd.embedded-components.json"
 python3 "$ROOT/scripts/verify_embedded_components.py" verify \
   --root "$ROOT" \
-  --binary "$ROOT/cloudd/target/release/cloudd" \
+  --binary "$BUILD_TARGET/release/cloudd" \
   --sidecar "$SIDECAR"
 rm -rf "$PKG"; mkdir -p "$PKG/store"
-cp "$ROOT/cloudd/target/release/cloudd" "$PKG/cloudd"; chmod 0755 "$PKG/cloudd"
+cp "$BUILD_TARGET/release/cloudd" "$PKG/cloudd"; chmod 0755 "$PKG/cloudd"
 n=0
 for d in "$ROOT"/store/*/; do
   [[ -f "$d/manifest.yaml" ]] && grep -q '^origin: manual' "$d/manifest.yaml" || continue
