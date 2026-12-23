@@ -17,7 +17,7 @@ from typing import Any
 EXPECTED = {
     "cloudos-agentd": Path(".build/target/release/cloudos-agentd"),
     "cloudos-agentd-musl": Path(
-        "agentd/target/x86_64-unknown-linux-musl/release/cloudos-agentd"
+        ".build/target/x86_64-unknown-linux-musl/release/cloudos-agentd"
     ),
     "cloudos-agents": Path(".build/target/release/cloudos-agents"),
 }
