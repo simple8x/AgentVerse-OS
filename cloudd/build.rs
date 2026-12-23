@@ -16,19 +16,19 @@ fn main() {
 
     let mut components = Vec::new();
     embed(
-        "../agentd/target/release/cloudos-agentd",
+        "../.build/target/release/cloudos-agentd",
         "cloudos-agentd",
         require_components,
         &mut components,
     );
     embed(
-        "../agentd/target/x86_64-unknown-linux-musl/release/cloudos-agentd",
+        "../.build/target/x86_64-unknown-linux-musl/release/cloudos-agentd",
         "cloudos-agentd-musl",
         require_components,
         &mut components,
     );
     embed(
-        "../agents/target/release/cloudos-agents",
+        "../.build/target/release/cloudos-agents",
         "cloudos-agents",
         require_components,
         &mut components,
