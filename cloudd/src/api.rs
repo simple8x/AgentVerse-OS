@@ -1260,6 +1260,18 @@ mod internal_tests {
     fn the_internal_key_is_made_once_and_kept_private() {
         let dir = std::env::temp_dir().join(format!("cloudd-key-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
         let path = dir.join("internal.token");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let target = dir.join("attacker-controlled");
+            let predictable_tmp = path.with_extension("token.new");
+            std::fs::write(&target, "do not overwrite").unwrap();
+            symlink(&target, &predictable_tmp).unwrap();
+            let _ = super::internal_token(&path).unwrap();
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "do not overwrite");
+            assert!(std::fs::symlink_metadata(&predictable_tmp).unwrap().file_type().is_symlink());
+            std::fs::remove_file(&predictable_tmp).unwrap();
+        }
         let a = super::internal_token(&path).unwrap(); let b = super::internal_token(&path).unwrap();
         assert_eq!(a, b); assert_eq!(a.len(), 64); assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         #[cfg(unix)]
