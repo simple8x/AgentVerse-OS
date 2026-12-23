@@ -1260,6 +1260,7 @@ mod internal_tests {
     fn the_internal_key_is_made_once_and_kept_private() {
         let dir = std::env::temp_dir().join(format!("cloudd-key-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
         let path = dir.join("internal.token");
+        std::fs::create_dir_all(&dir).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
