@@ -23,6 +23,8 @@ fi
 BUILD_ID="$(date -u +%Y%m%d)-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo nogit)"
 ARCH="$(uname -m)"
 DIST="$ROOT/dist"; PKG="$DIST/pkg"
+BUILD_TARGET="$ROOT/.build/target"
+export CARGO_TARGET_DIR="$BUILD_TARGET"
 if [[ $BUILD -eq 1 ]]; then
   # Reproducible paths in the binaries: without a remap the paths of the build machine (/home/<user>/.cargo/registry/…, the repository
   # directory) get into cloudd/agentd/agents — through debuginfo and the Location::caller() of panics. We rewrite them to /cargo and
@@ -32,15 +34,15 @@ if [[ $BUILD -eq 1 ]]; then
   (cd "$ROOT/desktop" && npm run build >/dev/null) && echo "Desktop собран"
   # agentd before cloudd: cloudd embeds its binary (build.rs). An error in any build stops the release — otherwise an old binary would go into
   # the package.
-  (cd "$ROOT/agentd" && CARGO_TARGET_DIR="$ROOT/agentd/target" cargo build --release >/tmp/agentd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agentd-build.log; echo "сборка agentd не удалась"; exit 1; }) && echo "agentd собран" || exit 1
+  (cd "$ROOT/agentd" && cargo build --release >/tmp/agentd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agentd-build.log; echo "сборка agentd не удалась"; exit 1; }) && echo "agentd собран" || exit 1
   # the static build for owner's servers (ADR-008): any x86_64 Linux regardless of its glibc; `rustup target add x86_64-unknown-linux-musl` once
   (cd "$ROOT/agentd" && CARGO_TARGET_DIR="$ROOT/agentd/target" cargo build --release --target x86_64-unknown-linux-musl >/tmp/agentd-musl-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agentd-musl-build.log; echo "сборка agentd под musl не удалась (rustup target add x86_64-unknown-linux-musl?)"; exit 1; }) && echo "agentd (musl) собран"
   # the "Agents" service (ADR-006, stage 2): the agents/ui web app → embedded into cloudos-agents → embedded into
   # cloudd
   (cd "$ROOT/agents/ui" && npm run build >/tmp/agents-ui-build.log 2>&1 || { tail -20 /tmp/agents-ui-build.log; echo "сборка agents/ui не удалась"; exit 1; }) && echo "agents/ui собран" || exit 1
-  (cd "$ROOT/agents" && CARGO_TARGET_DIR="$ROOT/agents/target" cargo build --release >/tmp/agents-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agents-build.log; echo "сборка cloudos-agents не удалась"; exit 1; }) && echo "cloudos-agents собран" || exit 1
-  EMBED_META="$ROOT/cloudd/target/release/embedded-components.json"
-  (cd "$ROOT/cloudd" && CARGO_TARGET_DIR="$ROOT/cloudd/target" CLOUDD_BUILD="$BUILD_ID" CLOUDD_EMBEDDED_COMPONENT_MANIFEST="$EMBED_META" cargo build --release >/tmp/cloudd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/cloudd-build.log; echo "сборка cloudd не удалась"; exit 1; }) && echo "cloudd собран ($BUILD_ID)" || exit 1
+  (cd "$ROOT/agents" && cargo build --release >/tmp/agents-build.log 2>&1 || { grep -E "^error" -A8 /tmp/agents-build.log; echo "сборка cloudos-agents не удалась"; exit 1; }) && echo "cloudos-agents собран" || exit 1
+  EMBED_META="$BUILD_TARGET/release/embedded-components.json"
+  (cd "$ROOT/cloudd" && CLOUDD_BUILD="$BUILD_ID" CLOUDD_EMBEDDED_COMPONENT_MANIFEST="$EMBED_META" cargo build --release >/tmp/cloudd-build.log 2>&1 || { grep -E "^error" -A8 /tmp/cloudd-build.log; echo "сборка cloudd не удалась"; exit 1; }) && echo "cloudd собран ($BUILD_ID)" || exit 1
 fi
 # For fresh builds, build.rs emitted this manifest from the bytes it wrote to OUT_DIR.
 if [[ $BUILD -eq 1 ]]; then
@@ -48,9 +50,9 @@ if [[ $BUILD -eq 1 ]]; then
   [[ -s "$EMBED_META" ]] || { echo "BLOCKED: missing build.rs component manifest: $EMBED_META"; exit 1; }
   python3 "$ROOT/scripts/verify_embedded_components.py" write-sidecar \
     --root "$ROOT" \
-    --binary "$ROOT/cloudd/target/release/cloudd" \
+    --binary "$BUILD_TARGET/release/cloudd" \
     --components "$EMBED_META" \
-    --output "$ROOT/cloudd/target/release/cloudd.embedded-components.json"
+    --output "$BUILD_TARGET/release/cloudd.embedded-components.json"
 fi
 [[ -x "$ROOT/cloudd/target/release/cloudd" ]] || { echo "нет cloudd/target/release/cloudd"; exit 1; }
 SIDECAR="$ROOT/cloudd/target/release/cloudd.embedded-components.json"
