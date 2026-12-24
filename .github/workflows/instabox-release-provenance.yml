@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - "provenance/instabox-release-20261220"
+      - "optimize/build-footprint"
 
 permissions: {}
 concurrency:
